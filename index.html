@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en-ZA">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Hattingh Golf Inventory</title>
+  <meta name="description" content="Numbered photo inventory for Hattingh Golf. Take a photo, get the next sticker number, keep the list on this phone.">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="theme-color" content="#0c0d0f">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Inventory">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="images/logo-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="images/apple-touch-icon.png">
+  <link rel="manifest" href="manifest.json">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <div class="brand" aria-label="Hattingh Golf Inventory">
+        <img src="images/logo.svg" width="44" height="44" alt="">
+        <span class="wordmark">
+          <span>hattingh<span class="red">golf</span></span>
+          <span class="sub">Inventory</span>
+        </span>
+      </div>
+      <button type="button" class="icon-btn" id="btn-menu" aria-label="Menu, export and backup">
+        <span class="icon-menu" aria-hidden="true"></span>
+      </button>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="capture-bar">
+      <button type="button" class="btn btn-primary btn-take" id="btn-take-photo">
+        Take photo
+      </button>
+      <button type="button" class="btn btn-ghost" id="btn-from-gallery">Add from gallery</button>
+      <p class="next-line">Next number: <strong id="next-number">1</strong></p>
+    </section>
+
+    <section class="list-section" aria-labelledby="list-heading">
+      <div class="list-head">
+        <h1 id="list-heading">Inventory list</h1>
+        <p id="item-count">No items yet</p>
+      </div>
+      <label class="search-wrap">
+        <span class="visually-hidden">Search by number or name</span>
+        <input type="search" id="search" placeholder="Search by number or name" autocomplete="off" enterkeyhint="search">
+      </label>
+
+      <div id="empty-state" class="empty">
+        <p data-empty-default>
+          Take a photo of an item. You’ll get the next number, shown big on screen,
+          so you can put the matching sticker on the item. The list keeps the number and the photo.
+        </p>
+        <p data-empty-search hidden>No items match that search.</p>
+      </div>
+
+      <div id="item-grid" class="item-grid"></div>
+    </section>
+  </main>
+
+  <p class="storage-note">
+    This is a test app. Photos and numbers stay on this phone, in this browser.
+    If you clear the site data, the list is wiped — use <strong>Backup</strong> in the menu to keep a copy.
+  </p>
+
+  <!-- Hidden inputs -->
+  <input id="camera-input" type="file" accept="image/*" capture="environment" hidden>
+  <input id="gallery-input" type="file" accept="image/*" hidden>
+  <input id="import-input" type="file" accept="application/json,.json" hidden>
+  <input id="replace-input" type="file" accept="image/*" hidden>
+
+  <!-- After capture: huge number so the sticker can be written immediately -->
+  <dialog id="capture-dialog" class="sheet" aria-labelledby="capture-heading">
+    <form method="dialog" class="sheet-body" onsubmit="return false;">
+      <p class="saved-pill">Saved</p>
+      <h2 id="capture-heading" class="visually-hidden">New item number</h2>
+      <p class="big-number" id="capture-number">1</p>
+      <p class="sticker-hint" id="capture-sticker-hint">Put sticker 1 on this item.</p>
+      <img id="capture-photo" class="sheet-photo" alt="">
+      <label class="field">
+        <span>Name or description (optional)</span>
+        <input type="text" id="capture-name" maxlength="120" placeholder="e.g. Driver, leftover paint, chair">
+      </label>
+      <label class="field">
+        <span>Notes (optional)</span>
+        <textarea id="capture-notes" rows="3" maxlength="500" placeholder="Anything you want to remember"></textarea>
+      </label>
+      <div class="sheet-actions">
+        <button type="button" class="btn btn-primary" id="btn-take-another">Take another photo</button>
+        <button type="button" class="btn btn-ghost" id="btn-capture-done">Back to list</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Item detail / edit -->
+  <dialog id="detail-dialog" class="sheet" aria-labelledby="detail-heading">
+    <form method="dialog" class="sheet-body" onsubmit="return false;">
+      <div class="sheet-top">
+        <h2 id="detail-heading">Item <span id="detail-number">1</span></h2>
+        <button type="button" class="icon-btn" id="btn-detail-close" aria-label="Close">×</button>
+      </div>
+      <img id="detail-photo" class="sheet-photo" alt="">
+      <p class="meta-line" id="detail-meta"></p>
+      <label class="field">
+        <span>Name or description</span>
+        <input type="text" id="detail-name" maxlength="120">
+      </label>
+      <label class="field">
+        <span>Notes</span>
+        <textarea id="detail-notes" rows="3" maxlength="500"></textarea>
+      </label>
+      <div class="sheet-actions">
+        <button type="button" class="btn btn-ghost" id="btn-replace-photo">Replace photo</button>
+        <button type="button" class="btn btn-danger" id="btn-delete">Delete item</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Confirm -->
+  <dialog id="confirm-dialog" class="sheet sheet-narrow" aria-labelledby="confirm-title" aria-describedby="confirm-body">
+    <div class="sheet-body">
+      <h2 id="confirm-title">Are you sure?</h2>
+      <p id="confirm-body"></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn btn-danger" id="confirm-ok">Delete</button>
+        <button type="button" class="btn btn-ghost" id="confirm-cancel">Cancel</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Menu -->
+  <dialog id="menu-dialog" class="sheet sheet-narrow" aria-labelledby="menu-heading">
+    <div class="sheet-body">
+      <div class="sheet-top">
+        <h2 id="menu-heading">Menu</h2>
+        <button type="button" class="icon-btn" id="menu-close" aria-label="Close menu">×</button>
+      </div>
+      <p class="menu-lead">Add this page to your home screen for a full-screen camera button. On Samsung, open the browser menu and choose Add to Home screen.</p>
+      <button type="button" class="btn btn-ghost btn-block" id="btn-export-csv">Download CSV list</button>
+      <button type="button" class="btn btn-ghost btn-block" id="btn-print">Print / save as PDF</button>
+      <button type="button" class="btn btn-gold btn-block" id="btn-backup">Download full backup</button>
+      <button type="button" class="btn btn-ghost btn-block" id="btn-import">Restore from backup</button>
+      <p class="menu-foot">The CSV is a simple list (number, name, notes, date). The backup includes the photos, so you can restore the whole inventory later. Print opens a photo list you can save as a PDF.</p>
+    </div>
+  </dialog>
+
+  <div id="print-root" class="print-root" hidden></div>
+
+  <div id="toast" class="toast" hidden role="status"></div>
+  <div id="busy" class="busy" hidden role="status">
+    <div class="busy-card">
+      <span class="spinner" aria-hidden="true"></span>
+      <p id="busy-label">Saving photo…</p>
+    </div>
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
