@@ -56,6 +56,12 @@ export async function buildInventoryPdf({ clientName, clientEmail, items }) {
   const pageWidth = pageSize[0];
   const pageHeight = pageSize[1];
   const margin = 40;
+  const pad = 10;
+  const photoMaxW = 150;
+  const photoMaxH = 112;
+  const textGap = 14;
+  const cardGap = 10;
+  const footerReserve = 36;
   const red = rgb(0.824, 0.122, 0.149);
   const ink = rgb(0.08, 0.08, 0.09);
   const muted = rgb(0.35, 0.35, 0.38);
@@ -69,8 +75,7 @@ export async function buildInventoryPdf({ clientName, clientEmail, items }) {
 
   const drawHeader = (first) => {
     page.drawRectangle({ x: 0, y: pageHeight - 8, width: pageWidth, height: 8, color: red });
-    const title = "Hattingh Inventory";
-    page.drawText(title, {
+    page.drawText("Hattingh Inventory", {
       x: margin,
       y: pageHeight - 36,
       size: 18,
@@ -113,8 +118,11 @@ export async function buildInventoryPdf({ clientName, clientEmail, items }) {
     y = pageHeight - 96;
   };
 
+  const bottomLimit = () => margin + footerReserve;
+
+  // Start a new page if the whole card will not fit. Cards never split.
   const ensureSpace = (need) => {
-    if (y - need < margin + 24) {
+    if (y - need < bottomLimit()) {
       page = doc.addPage(pageSize);
       drawHeader(false);
     }
@@ -134,80 +142,103 @@ export async function buildInventoryPdf({ clientName, clientEmail, items }) {
 
   for (const item of list) {
     const img = await embedImage(doc, item.photo || item.thumb);
-    const photoW = 150;
-    const photoH = 112;
-    const textX = margin + photoW + 16;
-    const textW = pageWidth - margin - textX;
+    let imgW = photoMaxW;
+    let imgH = photoMaxH;
+    if (img) {
+      const drawn = img.scaleToFit(photoMaxW, photoMaxH);
+      imgW = drawn.width;
+      imgH = drawn.height;
+    }
+
+    const textX = margin + pad + imgW + textGap;
+    const textW = Math.max(80, pageWidth - margin - pad - textX);
     const name = (item.name && String(item.name).trim()) || `Item ${item.number}`;
     const nameLines = wrapText(name, bold, 12, textW);
-    const noteLines = wrapText(item.notes || "", font, 10, textW).slice(0, 6);
+    const noteLines = wrapText(item.notes || "", font, 10, textW).slice(0, 8);
     const dateLine = item.created_at || item.createdAt ? `Added ${formatDate(item.created_at || item.createdAt)}` : "";
-    const textHeight = 22 + nameLines.length * 14 + noteLines.length * 13 + (dateLine ? 14 : 0);
-    const blockH = Math.max(photoH, textHeight) + 16;
+    const textH =
+      nameLines.length * 14 +
+      (noteLines.length ? 6 + noteLines.length * 13 : 0) +
+      (dateLine ? 16 : 0);
+    const innerH = Math.max(imgH, textH);
+    const blockH = pad + innerH + pad;
+
     ensureSpace(blockH);
 
-    const boxY = y - blockH + 8;
+    const boxTop = y;
+    const boxBottom = y - blockH;
+    const boxX = margin - 4;
+    const boxW = pageWidth - margin * 2 + 8;
+
     page.drawRectangle({
-      x: margin - 6,
-      y: boxY,
-      width: pageWidth - margin * 2 + 12,
+      x: boxX,
+      y: boxBottom,
+      width: boxW,
       height: blockH,
       borderColor: rule,
       borderWidth: 0.8,
       color: rgb(1, 1, 1)
     });
 
+    const photoX = margin + pad;
+    const photoBottom = boxTop - pad - imgH;
+
+    if (img) {
+      page.drawImage(img, {
+        x: photoX,
+        y: photoBottom,
+        width: imgW,
+        height: imgH
+      });
+    } else {
+      page.drawRectangle({
+        x: photoX,
+        y: photoBottom,
+        width: imgW,
+        height: imgH,
+        color: rgb(0.93, 0.93, 0.94)
+      });
+    }
+
+    // Number badge sits on the top-left of the photo, inside the card.
     const numberLabel = String(item.number);
-    const badgeW = Math.max(28, bold.widthOfTextAtSize(numberLabel, 12) + 12);
+    const badgeW = Math.max(24, bold.widthOfTextAtSize(numberLabel, 11) + 10);
+    const badgeH = 16;
+    const badgeX = photoX + 4;
+    const badgeY = photoBottom + imgH - badgeH - 4;
     page.drawRectangle({
-      x: margin,
-      y: y - 22,
+      x: badgeX,
+      y: badgeY,
       width: badgeW,
-      height: 18,
+      height: badgeH,
       color: red
     });
     page.drawText(numberLabel, {
-      x: margin + 6,
-      y: y - 17,
+      x: badgeX + 5,
+      y: badgeY + 4,
       size: 11,
       font: bold,
       color: rgb(1, 1, 1)
     });
 
-    if (img) {
-      const drawn = img.scaleToFit(photoW, photoH);
-      page.drawImage(img, {
-        x: margin,
-        y: y - 26 - drawn.height,
-        width: drawn.width,
-        height: drawn.height
-      });
-    } else {
-      page.drawRectangle({
-        x: margin,
-        y: y - 26 - photoH,
-        width: photoW,
-        height: photoH,
-        color: rgb(0.93, 0.93, 0.94)
-      });
-    }
-
-    let ty = y - 14;
+    let ty = boxTop - pad - 12;
     for (const line of nameLines) {
       page.drawText(line, { x: textX, y: ty, size: 12, font: bold, color: ink });
       ty -= 14;
     }
-    ty -= 4;
-    for (const line of noteLines) {
-      page.drawText(line, { x: textX, y: ty, size: 10, font, color: ink });
-      ty -= 13;
+    if (noteLines.length) {
+      ty -= 6;
+      for (const line of noteLines) {
+        page.drawText(line, { x: textX, y: ty, size: 10, font, color: ink });
+        ty -= 13;
+      }
     }
     if (dateLine) {
-      ty -= 2;
+      ty -= 3;
       page.drawText(dateLine, { x: textX, y: ty, size: 9, font, color: muted });
     }
 
-    y = boxY - 10;
+    y = boxBottom - cardGap;
   }
 
   const pages = doc.getPages();
