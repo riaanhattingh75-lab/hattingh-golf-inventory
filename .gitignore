@@ -1,3 +1,10 @@
 node_modules/
 .DS_Store
+data/
+.env
+.env.*
+!.env.example
 tests/tmp/
+hattingh-inventory-admin.txt
+*.sqlite
+*.sqlite-journal

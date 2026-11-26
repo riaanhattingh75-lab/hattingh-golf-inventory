@@ -1,45 +1,52 @@
-# Hattingh Golf Inventory
+# Hattingh Inventory
 
-A phone-friendly inventory list for Hattingh Golf. Take a photo of an item, get the next number (1, 2, 3…), and put the matching sticker on the item. The list keeps the number and the photo.
+Phone-friendly inventory for Hattingh clients. A client registers, takes a photo of each item, gets the next sticker number (1, 2, 3…), and can download a PDF hard copy. Deleted numbers are not reused. Each client only sees their own list.
 
-**Test link:** https://riaanhattingh75-lab.github.io/hattingh-golf-inventory/
+**Test link:** https://inventory.178-104-8-92.sslip.io/
 
-This is a **separate test site**. It does not change the main website at [www.hattinghgolf.com](https://www.hattinghgolf.com) or the member app at [hattingh-golf.onrender.com](https://hattingh-golf.onrender.com).
+This is a **test app**, hosted as a separate service on the existing Hetzner server (`riaan-apps-1`). It does not change www.hattinghgolf.com, the member app, rentals, housefile, or Colbyn CRM.
 
-## How to use
+## How a client uses it
 
-1. Open the link on your phone (Chrome or Samsung Internet).
+1. Open the link and tap **Register**. Enter a name, email and password (at least 8 characters).
 2. Tap **Take photo** and photograph the item.
 3. The next number appears large on screen — put that sticker on the item.
 4. Optionally type a name or notes, then take the next photo.
-5. Tap an item in the list to view, edit, replace the photo, or delete it.
+5. In the menu: **Download PDF (hard copy)**, CSV, or a full backup.
 
-Deleted numbers are **not reused**. If you delete item 2, the next photo is still 3, 4, and so on.
+The same login works on another phone. Search finds items by number or name.
 
-Optional: add the page to your home screen (browser menu → Add to Home screen) so it opens like an app, including offline after the first visit.
+## Admin
 
-## Menu
+An admin login can open the client register (name, email, item count, next number). Credentials are stored only in:
 
-- **Download CSV list** — number, name, notes, and date (no photos).
-- **Print / save as PDF** — a printable photo list. On the phone, choose Save as PDF in the print screen.
-- **Download full backup** — a JSON file that includes the photos. Keep this somewhere safe.
-- **Restore from backup** — replaces the list in this browser with a backup file.
+- `/workspace/hattingh-inventory-admin.txt` (this computer)
+- `/root/hattingh-inventory-admin-password.txt` on the server
 
-## Where the data is stored
+Do not put the password in chat.
 
-Everything stays **on this phone, in this browser**, using IndexedDB. There is no server copy.
+## Where data is stored
 
-- Chrome and Samsung Internet do not share the same list.
-- A different phone or computer starts with an empty list.
-- Clearing the site data, app data, or some browser “clean-up” tools will wipe the list.
-- Photos are compressed to JPEG, longest side 1280px, before they are saved.
+SQLite and photos on the Hetzner server:
 
-Use **Download full backup** regularly if the list matters. Storage space depends on the phone (often hundreds of photos are fine); the app will warn if space is running low.
+| What | Where |
+|---|---|
+| Code | `/opt/hattingh-inventory` |
+| Data (SQLite, including photos) | `/var/lib/hattingh-inventory` |
+| Service | `hattingh-inventory.service` (user `inventory`), `127.0.0.1:43150` |
+| Env | `/etc/hattingh-inventory.env` (root-only) |
+| Caddy | `inventory.178-104-8-92.sslip.io` |
+
+Passwords are hashed (bcrypt). Lists persist across phones and server reboots. Disk is shared with the other apps on this 38 GB volume; there was about 29 GB free when this was set up. Back up by downloading the JSON backup from the menu, or by copying `/var/lib/hattingh-inventory`.
+
+No DNS at Domains.co.za was changed. The hostname uses sslip.io (it maps to the server IP). For a later name such as `inventory.hattinghgolf.com`, an A record to `178.104.8.92` and a Caddy site block would be needed.
 
 ## Local preview
 
 ```bash
-cd /workspace/hattingh-golf-inventory
-python3 -m http.server 8766
-# open http://127.0.0.1:8766/
+cp .env.example .env   # set JWT_SECRET and optional ADMIN_EMAIL / ADMIN_PASSWORD
+npm install
+npm start              # http://127.0.0.1:43150/  (or PORT from env)
 ```
+
+Without `DATABASE_URL`, the app uses SQLite at `DATABASE_PATH` (default `./data/inventory.sqlite`).
