@@ -1,4 +1,4 @@
-const CACHE = "hattingh-inventory-v2";
+const CACHE = "hattingh-inventory-v3";
 const SHELL = [
   "./",
   "./index.html",

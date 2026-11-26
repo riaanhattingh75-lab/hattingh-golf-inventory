@@ -383,3 +383,38 @@ body.printing { background: #fff; color: #111; }
 
 .user-chip { color: var(--muted); font-size: .8rem; font-weight: 700; }
 .header-actions { display: flex; align-items: center; gap: 8px; }
+
+.list-switcher { width: min(100% - 2 * var(--pad), 560px); margin: 8px auto 12px; display: grid; gap: 8px; }
+.list-tabs { display: flex; gap: 8px; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
+.list-tab {
+  flex: 0 0 auto; min-height: 42px; padding: 8px 14px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--white);
+  font-weight: 800; font-size: .85rem;
+}
+.list-tab[aria-selected="true"] { background: var(--red); border-color: transparent; }
+.list-tab .count { color: var(--gold); margin-left: 6px; font-size: .75rem; }
+.list-tab[aria-selected="true"] .count { color: #fff; }
+.list-switcher-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.btn-small { min-height: 40px; width: auto; padding: 8px 12px; font-size: .8rem; }
+.readonly-banner {
+  width: min(100% - 2 * var(--pad), 860px); margin: 8px auto 0;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+  padding: 10px 14px; font-weight: 700; color: var(--gold); text-align: center;
+}
+.folder-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 12px; margin-top: 12px;
+}
+.folder-card {
+  text-align: left; background: var(--surface); border: 1px solid var(--border);
+  border-radius: 16px; padding: 16px 14px 14px; color: inherit; min-height: 150px;
+  display: grid; gap: 6px; align-content: start;
+}
+.folder-icon { font-size: 2rem; line-height: 1; }
+.folder-card h2 { font-size: 1rem; letter-spacing: -.02em; }
+.folder-card p { color: var(--muted); font-size: .82rem; word-break: break-word; }
+.folder-card .meta { color: var(--gold); font-weight: 800; font-size: .85rem; }
+.crumb { color: var(--muted); font-size: .85rem; font-weight: 700; margin-bottom: 4px; }
+.crumb button { background: none; border: 0; color: var(--gold); font: inherit; font-weight: 800; padding: 0; text-decoration: underline; }
+#app-view.is-readonly #capture-bar,
+#app-view.is-readonly #list-owner-actions { display: none; }

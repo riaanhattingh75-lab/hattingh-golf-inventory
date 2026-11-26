@@ -48,7 +48,7 @@ async function embedImage(doc, buffer) {
   }
 }
 
-export async function buildInventoryPdf({ clientName, clientEmail, items }) {
+export async function buildInventoryPdf({ clientName, clientEmail, listName, items }) {
   const doc = await PDFDocument.create();
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
@@ -101,21 +101,29 @@ export async function buildInventoryPdf({ clientName, clientEmail, items }) {
       font,
       color: muted
     });
+    const listTitle = listName || "My Inventory";
+    page.drawText(listTitle, {
+      x: margin,
+      y: pageHeight - 70,
+      size: 13,
+      font: bold,
+      color: ink
+    });
     const meta = `${list.length} item${list.length === 1 ? "" : "s"}  ·  printed ${printed}`;
     page.drawText(meta, {
       x: margin,
-      y: pageHeight - 68,
+      y: pageHeight - 86,
       size: 9,
       font,
       color: muted
     });
     page.drawLine({
-      start: { x: margin, y: pageHeight - 78 },
-      end: { x: pageWidth - margin, y: pageHeight - 78 },
+      start: { x: margin, y: pageHeight - 96 },
+      end: { x: pageWidth - margin, y: pageHeight - 96 },
       thickness: 1,
       color: red
     });
-    y = pageHeight - 96;
+    y = pageHeight - 114;
   };
 
   const bottomLimit = () => margin + footerReserve;
@@ -254,7 +262,7 @@ export async function buildInventoryPdf({ clientName, clientEmail, items }) {
     });
   });
 
-  doc.setTitle(`Hattingh Inventory — ${clientName || "client"}`);
+  doc.setTitle(`Hattingh Inventory — ${listName || "My Inventory"} — ${clientName || "client"}`);
   doc.setAuthor("Hattingh Inventory");
   doc.setCreator("Hattingh Inventory (test)");
   return Buffer.from(await doc.save());

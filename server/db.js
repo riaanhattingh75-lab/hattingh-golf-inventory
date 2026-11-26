@@ -58,6 +58,14 @@ async function migratePg() {
       next_number INTEGER NOT NULL DEFAULT 1,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    CREATE TABLE IF NOT EXISTS inventories (
+      id SERIAL PRIMARY KEY,
+      client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      next_number INTEGER NOT NULL DEFAULT 1,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS inventories_client_id_idx ON inventories (client_id);
     CREATE TABLE IF NOT EXISTS items (
       id SERIAL PRIMARY KEY,
       client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
@@ -67,11 +75,40 @@ async function migratePg() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       photo BYTEA NOT NULL,
-      thumb BYTEA,
-      UNIQUE (client_id, number)
+      thumb BYTEA
     );
-    CREATE INDEX IF NOT EXISTS items_client_id_idx ON items (client_id);
   `);
+  await pool.query(`
+    INSERT INTO inventories (client_id, name, next_number, created_at)
+    SELECT c.id, 'My Inventory', c.next_number, c.created_at
+    FROM clients c
+    WHERE NOT EXISTS (SELECT 1 FROM inventories inv WHERE inv.client_id = c.id)
+  `);
+  const col = await pool.query(`
+    SELECT 1 FROM information_schema.columns
+    WHERE table_name = 'items' AND column_name = 'inventory_id'
+  `);
+  if (!col.rowCount) {
+    await pool.query(`
+      ALTER TABLE items ADD COLUMN inventory_id INTEGER REFERENCES inventories(id) ON DELETE CASCADE;
+      UPDATE items i SET inventory_id = (
+        SELECT inv.id FROM inventories inv
+        WHERE inv.client_id = i.client_id
+        ORDER BY inv.id ASC LIMIT 1
+      );
+      ALTER TABLE items ALTER COLUMN inventory_id SET NOT NULL;
+      ALTER TABLE items DROP CONSTRAINT IF EXISTS items_client_id_number_key;
+      ALTER TABLE items ADD CONSTRAINT items_inventory_id_number_key UNIQUE (inventory_id, number);
+    `);
+  }
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS items_client_id_idx ON items (client_id);
+    CREATE INDEX IF NOT EXISTS items_inventory_id_idx ON items (inventory_id);
+  `);
+}
+
+function hasColumn(table, column) {
+  return sqlite.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column);
 }
 
 function migrateSqlite() {
@@ -85,6 +122,14 @@ function migrateSqlite() {
       next_number INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS inventories (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      next_number INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS inventories_client_id_idx ON inventories (client_id);
     CREATE TABLE IF NOT EXISTS items (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
@@ -94,10 +139,47 @@ function migrateSqlite() {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       photo BLOB NOT NULL,
-      thumb BLOB,
-      UNIQUE (client_id, number)
+      thumb BLOB
     );
+  `);
+
+  sqlite.exec(`
+    INSERT INTO inventories (client_id, name, next_number, created_at)
+    SELECT c.id, 'My Inventory', c.next_number, c.created_at
+    FROM clients c
+    WHERE NOT EXISTS (SELECT 1 FROM inventories inv WHERE inv.client_id = c.id)
+  `);
+
+  if (!hasColumn("items", "inventory_id")) {
+    sqlite.exec(`
+      CREATE TABLE items_v2 (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+        inventory_id INTEGER NOT NULL REFERENCES inventories(id) ON DELETE CASCADE,
+        number INTEGER NOT NULL,
+        name TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        photo BLOB NOT NULL,
+        thumb BLOB,
+        UNIQUE (inventory_id, number)
+      );
+      INSERT INTO items_v2 (id, client_id, inventory_id, number, name, notes, created_at, updated_at, photo, thumb)
+      SELECT i.id, i.client_id, inv.id, i.number, i.name, i.notes, i.created_at, i.updated_at, i.photo, i.thumb
+      FROM items i
+      JOIN inventories inv ON inv.client_id = i.client_id
+      WHERE inv.id = (
+        SELECT MIN(inv2.id) FROM inventories inv2 WHERE inv2.client_id = i.client_id
+      );
+      DROP TABLE items;
+      ALTER TABLE items_v2 RENAME TO items;
+    `);
+  }
+
+  sqlite.exec(`
     CREATE INDEX IF NOT EXISTS items_client_id_idx ON items (client_id);
+    CREATE INDEX IF NOT EXISTS items_inventory_id_idx ON items (inventory_id);
   `);
 }
 

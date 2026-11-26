@@ -67,22 +67,27 @@
 
     <section id="admin-view" class="admin-wrap" hidden>
       <div class="list-head">
-        <h1>Clients</h1>
+        <div>
+          <nav id="admin-crumb" class="crumb" aria-label="Admin folders">Clients</nav>
+          <h1 id="admin-heading">Clients</h1>
+        </div>
         <button type="button" class="btn btn-ghost" id="btn-open-inventory" style="width:auto;min-height:44px;padding:8px 14px">My inventory</button>
       </div>
       <p id="admin-empty" class="empty" hidden>No clients yet.</p>
-      <div style="overflow:auto">
-        <table class="admin-table" id="admin-table" hidden>
-          <thead>
-            <tr><th>Name</th><th>Email</th><th>Items</th><th>Next no.</th><th>Registered</th></tr>
-          </thead>
-          <tbody id="admin-body"></tbody>
-        </table>
-      </div>
+      <div id="admin-folders" class="folder-grid"></div>
     </section>
 
     <section id="app-view" hidden>
-      <div class="capture-bar">
+      <p id="readonly-banner" class="readonly-banner" hidden></p>
+      <div id="list-switcher" class="list-switcher">
+        <div id="list-tabs" class="list-tabs" role="tablist" aria-label="Your inventories"></div>
+        <div class="list-switcher-actions" id="list-owner-actions">
+          <button type="button" class="btn btn-ghost btn-small" id="btn-new-list">New list</button>
+          <button type="button" class="btn btn-ghost btn-small" id="btn-rename-list">Rename</button>
+          <button type="button" class="btn btn-ghost btn-small" id="btn-delete-list">Delete list</button>
+        </div>
+      </div>
+      <div class="capture-bar" id="capture-bar">
         <button type="button" class="btn btn-primary btn-take" id="btn-take-photo">Take photo</button>
         <button type="button" class="btn btn-ghost" id="btn-from-gallery">Add from gallery</button>
         <p class="next-line">Next number: <strong id="next-number">1</strong></p>
@@ -106,7 +111,7 @@
         <div id="item-grid" class="item-grid"></div>
       </section>
       <p class="storage-note">
-        This is a test app. Your list is saved to your account, so you can open it on another phone after you log in.
+        This is a test app. Your lists are saved to your account, so you can open them on another phone after you log in. Use separate lists for places like Office and House.
         Download a PDF for a hard copy, and use <strong>Backup</strong> in the menu to keep a copy.
       </p>
     </section>
@@ -158,6 +163,20 @@
       <div class="sheet-actions">
         <button type="button" class="btn btn-ghost" id="btn-replace-photo">Replace photo</button>
         <button type="button" class="btn btn-danger" id="btn-delete">Delete item</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="name-dialog" class="sheet sheet-narrow" aria-labelledby="name-dialog-title">
+    <form class="sheet-body" id="name-dialog-form">
+      <h2 id="name-dialog-title">New list</h2>
+      <label class="field">
+        <span>List name</span>
+        <input type="text" id="name-dialog-input" maxlength="80" required placeholder="e.g. Office, House">
+      </label>
+      <div class="sheet-actions">
+        <button type="submit" class="btn btn-primary" id="name-dialog-ok">Save</button>
+        <button type="button" class="btn btn-ghost" id="name-dialog-cancel">Cancel</button>
       </div>
     </form>
   </dialog>

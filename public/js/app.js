@@ -31,8 +31,13 @@ const confirmBody = $("#confirm-body");
 const confirmOk = $("#confirm-ok");
 const menuDialog = $("#menu-dialog");
 const busyEl = $("#busy");
+const listTabs = $("#list-tabs");
 
 let user = null;
+let inventories = [];
+let currentInventory = null;
+let viewingClient = null;
+let readOnly = false;
 let items = [];
 let nextNumber = 1;
 let currentCaptureId = null;
@@ -99,11 +104,15 @@ function itemTitle(item) {
   return item.name && item.name.trim() ? item.name.trim() : `Item ${item.number}`;
 }
 
+function invPath(extra = "") {
+  return `/api/inventories/${currentInventory.id}${extra}`;
+}
+
 function cacheBust(number) {
-  return `/api/items/${number}/thumb?t=${Date.now()}`;
+  return `${invPath(`/items/${number}/thumb`)}?t=${Date.now()}`;
 }
 function photoUrl(number) {
-  return `/api/items/${number}/photo?t=${Date.now()}`;
+  return `${invPath(`/items/${number}/photo`)}?t=${Date.now()}`;
 }
 
 function escapeHtml(str) {
@@ -112,6 +121,19 @@ function escapeHtml(str) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+function setReadOnly(on, label = "") {
+  readOnly = on;
+  appView.classList.toggle("is-readonly", on);
+  $("#readonly-banner").hidden = !on;
+  $("#readonly-banner").textContent = label;
+  $("#btn-import").hidden = on;
+  $("#btn-backup").hidden = on;
+  $("#btn-delete").hidden = on;
+  $("#btn-replace-photo").hidden = on;
+  detailName.disabled = on;
+  detailNotes.disabled = on;
 }
 
 function showView(name) {
@@ -125,12 +147,53 @@ function showView(name) {
   $("#btn-admin").hidden = !(user && user.isAdmin);
 }
 
+function renderListTabs() {
+  listTabs.replaceChildren();
+  for (const inv of inventories) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "list-tab";
+    btn.dataset.inventoryId = String(inv.id);
+    btn.setAttribute("aria-selected", String(currentInventory && inv.id === currentInventory.id));
+    btn.innerHTML = `${escapeHtml(inv.name)}<span class="count">${inv.itemCount || 0}</span>`;
+    btn.addEventListener("click", () => selectInventory(inv.id));
+    listTabs.appendChild(btn);
+  }
+}
+
+async function loadInventories(clientId) {
+  const q = clientId && (!user || clientId !== user.id) ? `?clientId=${clientId}` : "";
+  const data = await api(`/api/inventories${q}`);
+  inventories = data.inventories || [];
+  if (!inventories.length) throw new Error("No lists found.");
+  if (!currentInventory || !inventories.some((i) => i.id === currentInventory.id)) {
+    currentInventory = inventories[0];
+  } else {
+    currentInventory = inventories.find((i) => i.id === currentInventory.id) || inventories[0];
+  }
+  renderListTabs();
+}
+
+async function selectInventory(id) {
+  currentInventory = inventories.find((i) => i.id === id) || currentInventory;
+  searchInput.value = "";
+  renderListTabs();
+  await refresh();
+}
+
 async function refresh() {
+  if (!currentInventory) return;
   const q = (searchInput.value || "").trim();
-  const data = await api(`/api/items${q ? `?q=${encodeURIComponent(q)}` : ""}`);
+  const data = await api(`${invPath("/items")}${q ? `?q=${encodeURIComponent(q)}` : ""}`);
   items = data.items || [];
   nextNumber = data.nextNumber || 1;
+  if (data.inventory) {
+    currentInventory = { ...currentInventory, ...data.inventory };
+    const idx = inventories.findIndex((i) => i.id === currentInventory.id);
+    if (idx >= 0) inventories[idx] = currentInventory;
+  }
   nextNumberEl.textContent = String(nextNumber);
+  $("#list-heading").textContent = currentInventory.name || "Inventory list";
   const total = data.total ?? items.length;
   countEl.textContent = total === 0
     ? "No items yet"
@@ -140,6 +203,14 @@ async function refresh() {
   emptyState.hidden = !(total === 0 || items.length === 0);
   emptyState.querySelector("[data-empty-default]").hidden = total !== 0;
   emptyState.querySelector("[data-empty-search]").hidden = !(total > 0 && items.length === 0);
+  if (readOnly) {
+    const p = emptyState.querySelector("[data-empty-default]");
+    if (total === 0) p.textContent = "This list has no items yet.";
+  } else {
+    emptyState.querySelector("[data-empty-default]").textContent =
+      "Take a photo of an item. You’ll get the next number, shown big on screen, so you can put the matching sticker on the item. The list keeps the number and the photo.";
+  }
+  renderListTabs();
   grid.replaceChildren();
   const frag = document.createDocumentFragment();
   for (const item of items) {
@@ -163,13 +234,13 @@ async function refresh() {
 }
 
 async function handlePhotoFile(file) {
-  if (!file || busy) return;
+  if (!file || busy || readOnly) return;
   setBusy(true, "Saving photo…");
   try {
     const { photo } = await compressPhoto(file);
     const body = new FormData();
     body.append("photo", photo, "photo.jpg");
-    const data = await api("/api/items", { method: "POST", body });
+    const data = await api(invPath("/items"), { method: "POST", body });
     nextNumber = data.nextNumber;
     await refresh();
     openCapture(data.item);
@@ -197,14 +268,15 @@ function openCapture(item) {
 }
 
 async function persistCaptureFields() {
-  if (!currentCaptureId) return;
-  await api(`/api/items/${currentCaptureId}`, {
+  if (!currentCaptureId || readOnly) return;
+  await api(`${invPath(`/items/${currentCaptureId}`)}`, {
     method: "PATCH",
     body: JSON.stringify({ name: captureName.value, notes: captureNotes.value })
   });
 }
 
 function scheduleCaptureSave() {
+  if (readOnly) return;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
     try {
@@ -238,14 +310,15 @@ async function openDetail(number) {
 }
 
 async function persistDetailFields() {
-  if (!currentDetailId) return;
-  await api(`/api/items/${currentDetailId}`, {
+  if (!currentDetailId || readOnly) return;
+  await api(`${invPath(`/items/${currentDetailId}`)}`, {
     method: "PATCH",
     body: JSON.stringify({ name: detailName.value, notes: detailNotes.value })
   });
 }
 
 function scheduleDetailSave() {
+  if (readOnly) return;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
     try {
@@ -293,31 +366,62 @@ function confirmAction({ title, body, okLabel = "Delete", danger = true }) {
   });
 }
 
+function askName({ title, value = "" }) {
+  return new Promise((resolve) => {
+    const dialog = $("#name-dialog");
+    const input = $("#name-dialog-input");
+    $("#name-dialog-title").textContent = title;
+    input.value = value;
+    let settled = false;
+    const onSubmit = (e) => {
+      e.preventDefault();
+      done(input.value.trim());
+    };
+    const onCancel = () => done(null);
+    const onClose = () => done(null);
+    function done(val) {
+      if (settled) return;
+      settled = true;
+      $("#name-dialog-form").removeEventListener("submit", onSubmit);
+      $("#name-dialog-cancel").removeEventListener("click", onCancel);
+      dialog.removeEventListener("close", onClose);
+      if (dialog.open) dialog.close();
+      resolve(val);
+    }
+    $("#name-dialog-form").addEventListener("submit", onSubmit);
+    $("#name-dialog-cancel").addEventListener("click", onCancel);
+    dialog.addEventListener("close", onClose);
+    dialog.showModal();
+    input.focus();
+    input.select();
+  });
+}
+
 async function deleteCurrentDetail() {
-  if (!currentDetailId) return;
+  if (!currentDetailId || readOnly) return;
   const id = currentDetailId;
   const ok = await confirmAction({
     title: `Delete item ${id}?`,
-    body: `This cannot be undone. Number ${id} will not be reused. The next photo will still get a new number.`,
+    body: `This cannot be undone. Number ${id} will not be reused in ${currentInventory.name}. The next photo will still get a new number.`,
     okLabel: "Delete item",
     danger: true
   });
   if (!ok) return;
-  await api(`/api/items/${id}`, { method: "DELETE" });
+  await api(`${invPath(`/items/${id}`)}`, { method: "DELETE" });
   currentDetailId = null;
   if (detailDialog.open) detailDialog.close();
   await refresh();
-  toast(`Item ${id} deleted. That number will not be used again.`);
+  toast(`Item ${id} deleted. That number will not be used again in this list.`);
 }
 
 async function replaceDetailPhoto(file) {
-  if (!file || !currentDetailId) return;
+  if (!file || !currentDetailId || readOnly) return;
   setBusy(true, "Updating photo…");
   try {
     const { photo } = await compressPhoto(file);
     const body = new FormData();
     body.append("photo", photo, "photo.jpg");
-    await api(`/api/items/${currentDetailId}/photo`, { method: "POST", body });
+    await api(`${invPath(`/items/${currentDetailId}/photo`)}`, { method: "POST", body });
     detailPhoto.src = photoUrl(currentDetailId);
     await refresh();
     toast(`Photo updated. Number stays ${currentDetailId}.`);
@@ -330,6 +434,7 @@ async function replaceDetailPhoto(file) {
 }
 
 async function importBackup(file) {
+  if (readOnly) return;
   let data;
   try {
     data = JSON.parse(await file.text());
@@ -340,8 +445,8 @@ async function importBackup(file) {
   }
   const count = Array.isArray(data.items) ? data.items.length : 0;
   const ok = await confirmAction({
-    title: "Replace current list?",
-    body: `This backup has ${count} item${count === 1 ? "" : "s"}. Restoring it will replace everything in your account.`,
+    title: "Replace this list?",
+    body: `This backup has ${count} item${count === 1 ? "" : "s"}. Restoring it will replace everything in “${currentInventory.name}”. Other lists are not changed.`,
     okLabel: "Replace list",
     danger: true
   });
@@ -351,7 +456,7 @@ async function importBackup(file) {
   }
   setBusy(true, "Restoring backup…");
   try {
-    const result = await api("/api/backup", { method: "POST", body: JSON.stringify(data) });
+    const result = await api(invPath("/backup"), { method: "POST", body: JSON.stringify(data) });
     await refresh();
     toast(`Restored ${result.count} item${result.count === 1 ? "" : "s"} from backup.`);
   } catch (err) {
@@ -379,37 +484,145 @@ function showAuth(which) {
   $("#register-form").hidden = login;
   $("#auth-heading").textContent = login ? "Log in" : "Create an account";
   $("#auth-lead").textContent = login
-    ? "Each client has their own numbered photo list."
-    : "Register, then take photos. Your numbers start at 1.";
+    ? "Each client has their own numbered photo lists, like Office or House."
+    : "Register, then take photos. You can make separate lists, each starting at number 1.";
   $("#auth-error").textContent = "";
 }
 
-async function loadAdmin() {
+function folderCard({ title, subtitle, meta, onClick }) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "folder-card";
+  btn.innerHTML = `
+    <span class="folder-icon" aria-hidden="true">📁</span>
+    <h2>${escapeHtml(title)}</h2>
+    <p>${escapeHtml(subtitle || "")}</p>
+    <p class="meta">${escapeHtml(meta || "")}</p>`;
+  btn.addEventListener("click", onClick);
+  return btn;
+}
+
+async function showAdminClients() {
+  viewingClient = null;
+  showView("admin");
+  $("#admin-heading").textContent = "Clients";
+  $("#admin-crumb").innerHTML = "Clients";
   const data = await api("/api/admin/clients");
-  const body = $("#admin-body");
-  body.replaceChildren();
-  const rows = data.clients || [];
+  const folders = $("#admin-folders");
+  folders.replaceChildren();
+  const rows = (data.clients || []).filter((c) => !c.isAdmin);
   $("#admin-empty").hidden = rows.length > 0;
-  $("#admin-table").hidden = rows.length === 0;
+  if (!rows.length) return;
   for (const c of rows) {
-    const tr = document.createElement("tr");
-    tr.innerHTML = `
-      <td>${escapeHtml(c.name)}${c.isAdmin ? " (admin)" : ""}</td>
-      <td>${escapeHtml(c.email)}</td>
-      <td class="num">${c.itemCount}</td>
-      <td class="num">${c.nextNumber}</td>
-      <td>${escapeHtml(formatDate(c.createdAt))}</td>`;
-    body.appendChild(tr);
+    const lists = c.listCount === 1 ? "1 list" : `${c.listCount} lists`;
+    const itemsLabel = c.itemCount === 1 ? "1 item" : `${c.itemCount} items`;
+    folders.appendChild(folderCard({
+      title: c.name,
+      subtitle: c.email,
+      meta: `${lists} · ${itemsLabel}`,
+      onClick: () => showAdminClient(c)
+    }));
   }
 }
 
-async function afterLogin(nextUser) {
-  user = nextUser;
-  showView(user.isAdmin ? "admin" : "app");
-  if (user.isAdmin) {
-    try { await loadAdmin(); } catch (err) { toast(err.message, { error: true }); }
+async function showAdminClient(client) {
+  viewingClient = client;
+  showView("admin");
+  $("#admin-heading").textContent = client.name;
+  $("#admin-crumb").innerHTML = `<button type="button" id="crumb-clients">Clients</button> / ${escapeHtml(client.name)}`;
+  $("#crumb-clients").addEventListener("click", () => showAdminClients());
+  const data = await api(`/api/admin/clients/${client.id}`);
+  const folders = $("#admin-folders");
+  folders.replaceChildren();
+  $("#admin-empty").hidden = (data.inventories || []).length > 0;
+  for (const inv of data.inventories || []) {
+    const itemsLabel = inv.itemCount === 1 ? "1 item" : `${inv.itemCount} items`;
+    folders.appendChild(folderCard({
+      title: inv.name,
+      subtitle: client.name,
+      meta: itemsLabel,
+      onClick: () => openAdminList(client, inv)
+    }));
   }
-  if (!user.isAdmin) await refresh();
+}
+
+async function openAdminList(client, inv) {
+  viewingClient = client;
+  currentInventory = inv;
+  inventories = [inv];
+  setReadOnly(true, `Viewing ${client.name} — ${inv.name} (read only)`);
+  showView("app");
+  renderListTabs();
+  await refresh();
+}
+
+async function openOwnInventories() {
+  viewingClient = null;
+  setReadOnly(false);
+  currentInventory = null;
+  showView("app");
+  await loadInventories(user.id);
+  await refresh();
+}
+
+async function afterLogin(nextUser, lists) {
+  user = nextUser;
+  inventories = lists || [];
+  if (user.isAdmin) {
+    setReadOnly(false);
+    await showAdminClients();
+  } else {
+    await openOwnInventories();
+  }
+}
+
+async function createList() {
+  const name = await askName({ title: "New list" });
+  if (!name) return;
+  const data = await api("/api/inventories", { method: "POST", body: JSON.stringify({ name }) });
+  inventories.push(data.inventory);
+  currentInventory = data.inventory;
+  renderListTabs();
+  searchInput.value = "";
+  await refresh();
+  toast(`Created “${data.inventory.name}”. Numbers in this list start at 1.`);
+}
+
+async function renameList() {
+  if (!currentInventory || readOnly) return;
+  const name = await askName({ title: "Rename list", value: currentInventory.name });
+  if (!name || name === currentInventory.name) return;
+  const data = await api(`/api/inventories/${currentInventory.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ name })
+  });
+  currentInventory = data.inventory;
+  const idx = inventories.findIndex((i) => i.id === currentInventory.id);
+  if (idx >= 0) inventories[idx] = currentInventory;
+  renderListTabs();
+  await refresh();
+  toast("List renamed.");
+}
+
+async function deleteList() {
+  if (!currentInventory || readOnly) return;
+  if (inventories.length <= 1) {
+    toast("You need to keep at least one list. Create another list first.", { error: true });
+    return;
+  }
+  const ok = await confirmAction({
+    title: `Delete “${currentInventory.name}”?`,
+    body: `This will delete the list and all photos in it. This cannot be undone.`,
+    okLabel: "Delete list",
+    danger: true
+  });
+  if (!ok) return;
+  const data = await api(`/api/inventories/${currentInventory.id}`, { method: "DELETE" });
+  inventories = data.inventories || [];
+  currentInventory = inventories[0];
+  renderListTabs();
+  await refresh();
+  toast("List deleted.");
 }
 
 function bind() {
@@ -426,7 +639,7 @@ function bind() {
           password: $("#login-password").value
         })
       });
-      await afterLogin(data.user);
+      await afterLogin(data.user, data.inventories);
     } catch (err) {
       $("#auth-error").textContent = err.message;
     }
@@ -447,39 +660,56 @@ function bind() {
           password: $("#reg-password").value
         })
       });
-      await afterLogin(data.user);
+      await afterLogin(data.user, data.inventories);
     } catch (err) {
       $("#auth-error").textContent = err.message;
     }
   });
 
-  $("#btn-take-photo").addEventListener("click", () => cameraInput.click());
-  $("#btn-from-gallery").addEventListener("click", () => galleryInput.click());
+  $("#btn-take-photo").addEventListener("click", () => { if (!readOnly) cameraInput.click(); });
+  $("#btn-from-gallery").addEventListener("click", () => { if (!readOnly) galleryInput.click(); });
   cameraInput.addEventListener("change", (e) => handlePhotoFile(e.target.files && e.target.files[0]));
   galleryInput.addEventListener("change", (e) => handlePhotoFile(e.target.files && e.target.files[0]));
   searchInput.addEventListener("input", () => refresh());
 
+  $("#btn-new-list").addEventListener("click", () => createList().catch((err) => toast(err.message, { error: true })));
+  $("#btn-rename-list").addEventListener("click", () => renameList().catch((err) => toast(err.message, { error: true })));
+  $("#btn-delete-list").addEventListener("click", () => deleteList().catch((err) => toast(err.message, { error: true })));
+
   $("#btn-menu").addEventListener("click", () => menuDialog.showModal());
   $("#menu-close").addEventListener("click", () => menuDialog.close());
-  $("#btn-pdf").addEventListener("click", () => { menuDialog.close(); downloadUrl("/api/inventory.pdf"); toast("Downloading PDF…"); });
-  $("#btn-export-csv").addEventListener("click", () => { menuDialog.close(); downloadUrl("/api/export.csv"); });
-  $("#btn-backup").addEventListener("click", () => { menuDialog.close(); downloadUrl("/api/backup.json"); });
-  $("#btn-import").addEventListener("click", () => { menuDialog.close(); importInput.click(); });
+  $("#btn-pdf").addEventListener("click", () => {
+    if (!currentInventory) return;
+    menuDialog.close();
+    downloadUrl(invPath("/inventory.pdf"));
+    toast("Downloading PDF…");
+  });
+  $("#btn-export-csv").addEventListener("click", () => {
+    if (!currentInventory) return;
+    menuDialog.close();
+    downloadUrl(invPath("/export.csv"));
+  });
+  $("#btn-backup").addEventListener("click", () => {
+    if (!currentInventory || readOnly) return;
+    menuDialog.close();
+    downloadUrl(invPath("/backup.json"));
+  });
+  $("#btn-import").addEventListener("click", () => { if (!readOnly) { menuDialog.close(); importInput.click(); } });
   importInput.addEventListener("change", (e) => importBackup(e.target.files && e.target.files[0]));
   $("#btn-admin").addEventListener("click", async () => {
     menuDialog.close();
-    showView("admin");
-    try { await loadAdmin(); } catch (err) { toast(err.message, { error: true }); }
+    try { await showAdminClients(); } catch (err) { toast(err.message, { error: true }); }
   });
-  $("#btn-open-inventory").addEventListener("click", async () => {
-    showView("app");
-    await refresh();
-  });
+  $("#btn-open-inventory").addEventListener("click", () => openOwnInventories().catch((err) => toast(err.message, { error: true })));
   $("#btn-logout").addEventListener("click", async () => {
     menuDialog.close();
     await api("/api/logout", { method: "POST" });
     user = null;
     items = [];
+    inventories = [];
+    currentInventory = null;
+    viewingClient = null;
+    setReadOnly(false);
     showView("auth");
     showAuth("login");
   });
@@ -497,7 +727,7 @@ function bind() {
   detailNotes.addEventListener("input", scheduleDetailSave);
   $("#btn-detail-close").addEventListener("click", () => closeDetail());
   $("#btn-delete").addEventListener("click", () => deleteCurrentDetail());
-  $("#btn-replace-photo").addEventListener("click", () => $("#replace-input").click());
+  $("#btn-replace-photo").addEventListener("click", () => { if (!readOnly) $("#replace-input").click(); });
   $("#replace-input").addEventListener("change", (e) => replaceDetailPhoto(e.target.files && e.target.files[0]));
   detailDialog.addEventListener("close", () => { if (currentDetailId) closeDetail(); });
 }
@@ -508,8 +738,7 @@ async function init() {
   try {
     const data = await api("/api/me");
     if (data.user) {
-      await afterLogin(data.user);
-      if (!data.user.isAdmin) await refresh();
+      await afterLogin(data.user, data.inventories);
     } else {
       showView("auth");
     }
@@ -519,7 +748,14 @@ async function init() {
   if ("serviceWorker" in navigator) {
     try { await navigator.serviceWorker.register("./sw.js"); } catch (err) { console.warn(err); }
   }
-  window.HGInventory = { refresh, list: () => items, getNextNumber: () => nextNumber, user: () => user };
+  window.HGInventory = {
+    refresh,
+    list: () => items,
+    inventories: () => inventories,
+    current: () => currentInventory,
+    getNextNumber: () => nextNumber,
+    user: () => user
+  };
 }
 
 init();

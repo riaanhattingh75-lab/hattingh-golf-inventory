@@ -143,12 +143,58 @@ app.get("/api/health", (_req, res) => {
   res.json({ ok: true, app: "hattingh-inventory", test: true });
 });
 
+
+async function loadInventory(req, inventoryId, { write = false } = {}) {
+  const id = Number(inventoryId);
+  if (!Number.isFinite(id)) {
+    const err = new Error("Invalid list.");
+    err.status = 400;
+    throw err;
+  }
+  const inv = await models.getInventory(id);
+  if (!inv) {
+    const err = new Error("List not found.");
+    err.status = 404;
+    throw err;
+  }
+  const isOwner = Number(inv.client_id) === Number(req.user.id);
+  const isAdmin = Boolean(req.user.isAdmin);
+  if (write && !isOwner) {
+    const err = new Error("You can only change your own lists.");
+    err.status = 403;
+    throw err;
+  }
+  if (!isOwner && !isAdmin) {
+    const err = new Error("List not found.");
+    err.status = 404;
+    throw err;
+  }
+  return inv;
+}
+
+function sendErr(res, err, fallback) {
+  const status = err.status || 500;
+  if (status >= 500) console.error(err);
+  res.status(status).json({ error: err.status ? err.message : (fallback || "Something went wrong.") });
+}
+
+function sendPhoto(res, data) {
+  res.setHeader("Content-Type", "image/jpeg");
+  res.setHeader("Cache-Control", "private, max-age=300");
+  res.send(data);
+}
+
+function filenameList(inv, client, ext) {
+  return `hattingh-inventory-${safeFilename(inv?.name)}-${safeFilename(client?.name)}-${stamp()}.${ext}`;
+}
+
 app.get("/api/me", async (req, res) => {
   if (!req.user?.id) return res.json({ user: null });
   const client = await models.findClientById(req.user.id);
   if (!client) return res.json({ user: null });
-  const nextNumber = await models.getNextNumber(client.id);
-  res.json({ user: { ...models.publicClient(client), nextNumber } });
+  await models.ensureDefaultInventory(client.id);
+  const inventories = (await models.listInventories(client.id)).map(models.publicInventory);
+  res.json({ user: models.publicClient(client), inventories });
 });
 
 app.post("/api/register", async (req, res) => {
@@ -174,10 +220,10 @@ app.post("/api/register", async (req, res) => {
     }
     const client = await models.createClient({ name, email, password });
     setSession(res, client);
-    res.status(201).json({ user: models.publicClient(client) });
+    const inventories = (await models.listInventories(client.id)).map(models.publicInventory);
+    res.status(201).json({ user: models.publicClient(client), inventories });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "Could not create the account." });
+    sendErr(res, err, "Could not create the account.");
   }
 });
 
@@ -193,12 +239,12 @@ app.post("/api/login", async (req, res) => {
     if (!client || !(await models.verifyPassword(password, client.password_hash))) {
       return res.status(401).json({ error: "Email or password is incorrect." });
     }
+    await models.ensureDefaultInventory(client.id);
     setSession(res, client);
-    const nextNumber = await models.getNextNumber(client.id);
-    res.json({ user: { ...models.publicClient(client), nextNumber } });
+    const inventories = (await models.listInventories(client.id)).map(models.publicInventory);
+    res.json({ user: models.publicClient(client), inventories });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "Could not log in." });
+    sendErr(res, err, "Could not log in.");
   }
 });
 
@@ -207,142 +253,214 @@ app.post("/api/logout", (req, res) => {
   res.json({ ok: true });
 });
 
-app.get("/api/items", requireAuth, async (req, res) => {
-  const items = await models.listItems(req.user.id);
-  const nextNumber = await models.getNextNumber(req.user.id);
-  const q = String(req.query.q || "").trim().toLowerCase();
-  const visible = q
-    ? items.filter((it) => {
-        const name = (it.name || "").toLowerCase();
-        const notes = (it.notes || "").toLowerCase();
-        const num = String(it.number);
-        return num === q || num.includes(q) || name.includes(q) || notes.includes(q);
-      })
-    : items;
-  res.json({ items: visible, total: items.length, nextNumber });
+app.get("/api/inventories", requireAuth, async (req, res) => {
+  try {
+    let clientId = req.user.id;
+    if (req.query.clientId && req.user.isAdmin) {
+      clientId = Number(req.query.clientId);
+    } else if (req.query.clientId && Number(req.query.clientId) !== req.user.id) {
+      return res.status(403).json({ error: "Admin only." });
+    }
+    await models.ensureDefaultInventory(clientId);
+    const inventories = (await models.listInventories(clientId)).map(models.publicInventory);
+    res.json({ inventories });
+  } catch (err) {
+    sendErr(res, err, "Could not load lists.");
+  }
 });
 
-app.post("/api/items", requireAuth, (req, res) => {
+app.post("/api/inventories", requireAuth, async (req, res) => {
+  try {
+    const inv = await models.createInventory(req.user.id, req.body?.name);
+    res.status(201).json({ inventory: models.publicInventory({ ...inv, item_count: 0 }) });
+  } catch (err) {
+    sendErr(res, err, "Could not create the list.");
+  }
+});
+
+app.patch("/api/inventories/:id", requireAuth, async (req, res) => {
+  try {
+    const inv = await loadInventory(req, req.params.id, { write: true });
+    const updated = await models.renameInventory(inv.id, req.user.id, req.body?.name);
+    const itemCount = (await models.listItems(updated.id)).length;
+    res.json({ inventory: models.publicInventory({ ...updated, item_count: itemCount }) });
+  } catch (err) {
+    sendErr(res, err, "Could not rename the list.");
+  }
+});
+
+app.delete("/api/inventories/:id", requireAuth, async (req, res) => {
+  try {
+    const inv = await loadInventory(req, req.params.id, { write: true });
+    await models.deleteInventory(inv.id, req.user.id);
+    const inventories = (await models.listInventories(req.user.id)).map(models.publicInventory);
+    res.json({ ok: true, inventories });
+  } catch (err) {
+    sendErr(res, err, "Could not delete the list.");
+  }
+});
+
+app.get("/api/inventories/:id/items", requireAuth, async (req, res) => {
+  try {
+    const inv = await loadInventory(req, req.params.id);
+    const items = await models.listItems(inv.id);
+    const q = String(req.query.q || "").trim().toLowerCase();
+    const visible = q
+      ? items.filter((it) => {
+          const name = (it.name || "").toLowerCase();
+          const notes = (it.notes || "").toLowerCase();
+          const num = String(it.number);
+          return num === q || num.includes(q) || name.includes(q) || notes.includes(q);
+        })
+      : items;
+    res.json({
+      inventory: models.publicInventory({ ...inv, item_count: items.length }),
+      items: visible,
+      total: items.length,
+      nextNumber: inv.next_number,
+      readOnly: Number(inv.client_id) !== Number(req.user.id)
+    });
+  } catch (err) {
+    sendErr(res, err, "Could not load items.");
+  }
+});
+
+app.post("/api/inventories/:id/items", requireAuth, (req, res) => {
   upload.single("photo")(req, res, async (err) => {
-    if (err) {
-      return res.status(400).json({ error: err.message || "Could not read that photo." });
-    }
+    if (err) return res.status(400).json({ error: err.message || "Could not read that photo." });
     try {
-      if (!req.file?.buffer) {
-        return res.status(400).json({ error: "Please take or choose a photo." });
-      }
-      const item = await models.addItem(req.user.id, {
+      const inv = await loadInventory(req, req.params.id, { write: true });
+      if (!req.file?.buffer) return res.status(400).json({ error: "Please take or choose a photo." });
+      const item = await models.addItem(inv.id, {
         name: req.body?.name,
         notes: req.body?.notes,
         photo: req.file.buffer,
         thumb: req.file.buffer
       });
-      const nextNumber = await models.getNextNumber(req.user.id);
+      const nextNumber = await models.getNextNumber(inv.id);
       res.status(201).json({ item, nextNumber });
     } catch (e) {
-      console.error(e);
-      res.status(500).json({ error: "Could not save that photo." });
+      sendErr(res, e, "Could not save that photo.");
     }
   });
 });
 
-app.patch("/api/items/:number", requireAuth, async (req, res) => {
-  const number = Number(req.params.number);
-  if (!Number.isFinite(number)) return res.status(400).json({ error: "Invalid item number." });
-  const item = await models.updateItem(req.user.id, number, {
-    name: req.body?.name,
-    notes: req.body?.notes
-  });
-  if (!item) return res.status(404).json({ error: "Item not found." });
-  res.json({ item });
+app.patch("/api/inventories/:id/items/:number", requireAuth, async (req, res) => {
+  try {
+    const inv = await loadInventory(req, req.params.id, { write: true });
+    const number = Number(req.params.number);
+    if (!Number.isFinite(number)) return res.status(400).json({ error: "Invalid item number." });
+    const item = await models.updateItem(inv.id, number, { name: req.body?.name, notes: req.body?.notes });
+    if (!item) return res.status(404).json({ error: "Item not found." });
+    res.json({ item });
+  } catch (err) {
+    sendErr(res, err, "Could not save changes.");
+  }
 });
 
-app.post("/api/items/:number/photo", requireAuth, (req, res) => {
+app.post("/api/inventories/:id/items/:number/photo", requireAuth, (req, res) => {
   upload.single("photo")(req, res, async (err) => {
     if (err) return res.status(400).json({ error: err.message || "Could not read that photo." });
     try {
+      const inv = await loadInventory(req, req.params.id, { write: true });
       if (!req.file?.buffer) return res.status(400).json({ error: "Please take or choose a photo." });
       const number = Number(req.params.number);
-      const item = await models.updateItem(req.user.id, number, {
-        photo: req.file.buffer,
-        thumb: req.file.buffer
-      });
+      const item = await models.updateItem(inv.id, number, { photo: req.file.buffer, thumb: req.file.buffer });
       if (!item) return res.status(404).json({ error: "Item not found." });
       res.json({ item });
     } catch (e) {
-      console.error(e);
-      res.status(500).json({ error: "Could not update the photo." });
+      sendErr(res, e, "Could not update the photo.");
     }
   });
 });
 
-app.delete("/api/items/:number", requireAuth, async (req, res) => {
-  const number = Number(req.params.number);
-  const ok = await models.deleteItem(req.user.id, number);
-  if (!ok) return res.status(404).json({ error: "Item not found." });
-  const nextNumber = await models.getNextNumber(req.user.id);
-  res.json({ ok: true, nextNumber });
-});
-
-app.get("/api/items/:number/photo", requireAuth, async (req, res) => {
-  const number = Number(req.params.number);
-  const row = await models.getItemMedia(req.user.id, number, "photo");
-  if (!row?.data) return res.status(404).end();
-  res.setHeader("Content-Type", "image/jpeg");
-  res.setHeader("Cache-Control", "private, max-age=300");
-  res.send(row.data);
-});
-
-app.get("/api/items/:number/thumb", requireAuth, async (req, res) => {
-  const number = Number(req.params.number);
-  const row = (await models.getItemMedia(req.user.id, number, "thumb"))
-    || (await models.getItemMedia(req.user.id, number, "photo"));
-  if (!row?.data) return res.status(404).end();
-  res.setHeader("Content-Type", "image/jpeg");
-  res.setHeader("Cache-Control", "private, max-age=300");
-  res.send(row.data);
-});
-
-app.get("/api/export.csv", requireAuth, async (req, res) => {
-  const items = (await models.listItems(req.user.id)).slice().sort((a, b) => a.number - b.number);
-  const lines = ["number,name,notes,date"];
-  for (const it of items) {
-    lines.push([it.number, csvEscape(it.name || ""), csvEscape(it.notes || ""), csvEscape(csvDate(it.created_at))].join(","));
-  }
-  const name = `hattingh-inventory-${stamp()}.csv`;
-  res.setHeader("Content-Type", "text/csv; charset=utf-8");
-  res.setHeader("Content-Disposition", `attachment; filename="${name}"`);
-  res.send("\uFEFF" + lines.join("\r\n"));
-});
-
-app.get("/api/backup.json", requireAuth, async (req, res) => {
-  const items = await models.getItemsWithPhotos(req.user.id);
-  const nextNumber = await models.getNextNumber(req.user.id);
-  const client = await models.findClientById(req.user.id);
-  const payload = {
-    app: "hattingh-inventory",
-    version: 2,
-    exportedAt: new Date().toISOString(),
-    client: { name: client?.name, email: client?.email },
-    nextNumber,
-    items: items.map((it) => ({
-      number: it.number,
-      name: it.name || "",
-      notes: it.notes || "",
-      createdAt: it.created_at,
-      updatedAt: it.updated_at,
-      photo: it.photo ? `data:image/jpeg;base64,${Buffer.from(it.photo).toString("base64")}` : null,
-      thumb: it.thumb ? `data:image/jpeg;base64,${Buffer.from(it.thumb).toString("base64")}` : null
-    }))
-  };
-  const name = `hattingh-inventory-backup-${stamp()}.json`;
-  res.setHeader("Content-Type", "application/json");
-  res.setHeader("Content-Disposition", `attachment; filename="${name}"`);
-  res.send(JSON.stringify(payload));
-});
-
-app.post("/api/backup", requireAuth, async (req, res) => {
+app.delete("/api/inventories/:id/items/:number", requireAuth, async (req, res) => {
   try {
+    const inv = await loadInventory(req, req.params.id, { write: true });
+    const number = Number(req.params.number);
+    const ok = await models.deleteItem(inv.id, number);
+    if (!ok) return res.status(404).json({ error: "Item not found." });
+    const nextNumber = await models.getNextNumber(inv.id);
+    res.json({ ok: true, nextNumber });
+  } catch (err) {
+    sendErr(res, err, "Could not delete the item.");
+  }
+});
+
+app.get("/api/inventories/:id/items/:number/photo", requireAuth, async (req, res) => {
+  try {
+    const inv = await loadInventory(req, req.params.id);
+    const row = await models.getItemMedia(inv.id, Number(req.params.number), "photo");
+    if (!row?.data) return res.status(404).end();
+    sendPhoto(res, row.data);
+  } catch (err) {
+    sendErr(res, err, "Could not open that photo.");
+  }
+});
+
+app.get("/api/inventories/:id/items/:number/thumb", requireAuth, async (req, res) => {
+  try {
+    const inv = await loadInventory(req, req.params.id);
+    const number = Number(req.params.number);
+    const row = (await models.getItemMedia(inv.id, number, "thumb"))
+      || (await models.getItemMedia(inv.id, number, "photo"));
+    if (!row?.data) return res.status(404).end();
+    sendPhoto(res, row.data);
+  } catch (err) {
+    sendErr(res, err, "Could not open that photo.");
+  }
+});
+
+app.get("/api/inventories/:id/export.csv", requireAuth, async (req, res) => {
+  try {
+    const inv = await loadInventory(req, req.params.id);
+    const client = await models.findClientById(inv.client_id);
+    const items = (await models.listItems(inv.id)).slice().sort((a, b) => a.number - b.number);
+    const lines = ["number,name,notes,date"];
+    for (const it of items) {
+      lines.push([it.number, csvEscape(it.name || ""), csvEscape(it.notes || ""), csvEscape(csvDate(it.created_at))].join(","));
+    }
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="${filenameList(inv, client, "csv")}"`);
+    res.send("\uFEFF" + lines.join("\r\n"));
+  } catch (err) {
+    sendErr(res, err, "Could not export the CSV.");
+  }
+});
+
+app.get("/api/inventories/:id/backup.json", requireAuth, async (req, res) => {
+  try {
+    const inv = await loadInventory(req, req.params.id, { write: true });
+    const items = await models.getItemsWithPhotos(inv.id);
+    const client = await models.findClientById(inv.client_id);
+    const payload = {
+      app: "hattingh-inventory",
+      version: 3,
+      exportedAt: new Date().toISOString(),
+      client: { name: client?.name, email: client?.email },
+      inventory: { name: inv.name, nextNumber: inv.next_number },
+      nextNumber: inv.next_number,
+      items: items.map((it) => ({
+        number: it.number,
+        name: it.name || "",
+        notes: it.notes || "",
+        createdAt: it.created_at,
+        updatedAt: it.updated_at,
+        photo: it.photo ? `data:image/jpeg;base64,${Buffer.from(it.photo).toString("base64")}` : null,
+        thumb: it.thumb ? `data:image/jpeg;base64,${Buffer.from(it.thumb).toString("base64")}` : null
+      }))
+    };
+    res.setHeader("Content-Type", "application/json");
+    res.setHeader("Content-Disposition", `attachment; filename="${filenameList(inv, client, "json")}"`);
+    res.send(JSON.stringify(payload));
+  } catch (err) {
+    sendErr(res, err, "Could not build the backup.");
+  }
+});
+
+app.post("/api/inventories/:id/backup", requireAuth, async (req, res) => {
+  try {
+    const inv = await loadInventory(req, req.params.id, { write: true });
     const data = req.body;
     if (!data || !Array.isArray(data.items)) {
       return res.status(400).json({ error: "That file is not a Hattingh Inventory backup." });
@@ -361,33 +479,29 @@ app.post("/api/backup", requireAuth, async (req, res) => {
         thumb: dataUrlToBuffer(raw.thumb) || photo
       });
     }
-    const result = await models.replaceAllItems(req.user.id, {
-      items: restored,
-      nextNumber: data.nextNumber
-    });
+    const result = await models.replaceAllItems(inv.id, { items: restored, nextNumber: data.nextNumber || data.inventory?.nextNumber });
     res.json(result);
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "Could not restore that backup." });
+    sendErr(res, err, "Could not restore that backup.");
   }
 });
 
-app.get("/api/inventory.pdf", requireAuth, async (req, res) => {
+app.get("/api/inventories/:id/inventory.pdf", requireAuth, async (req, res) => {
   try {
-    const client = await models.findClientById(req.user.id);
-    const items = await models.getItemsWithPhotos(req.user.id);
+    const inv = await loadInventory(req, req.params.id);
+    const client = await models.findClientById(inv.client_id);
+    const items = await models.getItemsWithPhotos(inv.id);
     const pdf = await buildInventoryPdf({
       clientName: client?.name,
       clientEmail: client?.email,
+      listName: inv.name,
       items
     });
-    const name = `hattingh-inventory-${safeFilename(client?.name)}-${stamp()}.pdf`;
     res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", `attachment; filename="${name}"`);
+    res.setHeader("Content-Disposition", `attachment; filename="${filenameList(inv, client, "pdf")}"`);
     res.send(pdf);
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "Could not build the PDF." });
+    sendErr(res, err, "Could not build the PDF.");
   }
 });
 
@@ -399,11 +513,23 @@ app.get("/api/admin/clients", requireAuth, requireAdmin, async (_req, res) => {
       name: c.name,
       email: c.email,
       isAdmin: Boolean(c.is_admin),
+      listCount: Number(c.list_count) || 0,
       itemCount: Number(c.item_count) || 0,
-      nextNumber: c.next_number,
       createdAt: c.created_at
     }))
   });
+});
+
+app.get("/api/admin/clients/:clientId", requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const client = await models.findClientById(Number(req.params.clientId));
+    if (!client) return res.status(404).json({ error: "Client not found." });
+    await models.ensureDefaultInventory(client.id);
+    const inventories = (await models.listInventories(client.id)).map(models.publicInventory);
+    res.json({ client: models.publicClient(client), inventories });
+  } catch (err) {
+    sendErr(res, err, "Could not load that client.");
+  }
 });
 
 app.use(express.static(PUBLIC, { extensions: ["html"] }));
