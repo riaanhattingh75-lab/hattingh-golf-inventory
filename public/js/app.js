@@ -31,7 +31,7 @@ const confirmBody = $("#confirm-body");
 const confirmOk = $("#confirm-ok");
 const menuDialog = $("#menu-dialog");
 const busyEl = $("#busy");
-const listTabs = $("#list-tabs");
+const foldersView = $("#folders-view");
 
 let user = null;
 let inventories = [];
@@ -123,62 +123,94 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
+function updateMenuButtons() {
+  const listOpen = currentView === "app" && Boolean(currentInventory);
+  $("#btn-pdf").hidden = !listOpen;
+  $("#btn-export-csv").hidden = !listOpen;
+  $("#btn-backup").hidden = !listOpen || readOnly;
+  $("#btn-import").hidden = !listOpen || readOnly;
+}
+
 function setReadOnly(on, label = "") {
   readOnly = on;
   appView.classList.toggle("is-readonly", on);
   $("#readonly-banner").hidden = !on;
   $("#readonly-banner").textContent = label;
-  $("#btn-import").hidden = on;
-  $("#btn-backup").hidden = on;
   $("#btn-delete").hidden = on;
   $("#btn-replace-photo").hidden = on;
   detailName.disabled = on;
   detailNotes.disabled = on;
+  updateMenuButtons();
 }
 
 function showView(name) {
   currentView = name;
   authView.hidden = name !== "auth";
+  foldersView.hidden = name !== "folders";
   appView.hidden = name !== "app";
   adminView.hidden = name !== "admin";
   $("#btn-menu").hidden = name === "auth";
   $("#user-chip").hidden = !user;
   if (user) $("#user-chip").textContent = user.name || user.email;
   $("#btn-admin").hidden = !(user && user.isAdmin);
-}
-
-function renderListTabs() {
-  listTabs.replaceChildren();
-  for (const inv of inventories) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "list-tab";
-    btn.dataset.inventoryId = String(inv.id);
-    btn.setAttribute("aria-selected", String(currentInventory && inv.id === currentInventory.id));
-    btn.innerHTML = `${escapeHtml(inv.name)}<span class="count">${inv.itemCount || 0}</span>`;
-    btn.addEventListener("click", () => selectInventory(inv.id));
-    listTabs.appendChild(btn);
-  }
+  updateMenuButtons();
 }
 
 async function loadInventories(clientId) {
-  const q = clientId && (!user || clientId !== user.id) ? `?clientId=${clientId}` : "";
+  const q = clientId && (!user || Number(clientId) !== Number(user.id)) ? `?clientId=${clientId}` : "";
   const data = await api(`/api/inventories${q}`);
   inventories = data.inventories || [];
-  if (!inventories.length) throw new Error("No lists found.");
-  if (!currentInventory || !inventories.some((i) => i.id === currentInventory.id)) {
-    currentInventory = inventories[0];
-  } else {
-    currentInventory = inventories.find((i) => i.id === currentInventory.id) || inventories[0];
+  if (currentInventory) {
+    currentInventory = inventories.find((i) => i.id === currentInventory.id) || null;
   }
-  renderListTabs();
 }
 
-async function selectInventory(id) {
-  currentInventory = inventories.find((i) => i.id === id) || currentInventory;
+function itemsLabel(count) {
+  return Number(count) === 1 ? "1 item" : `${Number(count) || 0} items`;
+}
+
+function renderUserFolders() {
+  const wrap = $("#user-folders");
+  wrap.replaceChildren();
+  $("#folders-empty").hidden = inventories.length > 0;
+  for (const inv of inventories) {
+    wrap.appendChild(folderCard({
+      title: inv.name,
+      meta: itemsLabel(inv.itemCount),
+      onClick: () => openFolder(inv.id).catch((err) => toast(err.message, { error: true }))
+    }));
+  }
+}
+
+async function showFoldersHome() {
+  viewingClient = null;
+  setReadOnly(false);
+  currentInventory = null;
+  items = [];
+  await loadInventories(user.id);
+  renderUserFolders();
+  showView("folders");
+}
+
+async function openFolder(id) {
+  const inv = inventories.find((i) => Number(i.id) === Number(id));
+  if (!inv) throw new Error("Folder not found.");
+  currentInventory = inv;
   searchInput.value = "";
-  renderListTabs();
+  showView("app");
   await refresh();
+}
+
+async function backToFolders() {
+  currentInventory = null;
+  items = [];
+  if (viewingClient) {
+    setReadOnly(false, "");
+    $("#readonly-banner").hidden = true;
+    await showAdminClient(viewingClient);
+    return;
+  }
+  await showFoldersHome();
 }
 
 async function refresh() {
@@ -210,7 +242,6 @@ async function refresh() {
     emptyState.querySelector("[data-empty-default]").textContent =
       "Take a photo of an item. You’ll get the next number, shown big on screen, so you can put the matching sticker on the item. The list keeps the number and the photo.";
   }
-  renderListTabs();
   grid.replaceChildren();
   const frag = document.createDocumentFragment();
   for (const item of items) {
@@ -484,8 +515,8 @@ function showAuth(which) {
   $("#register-form").hidden = login;
   $("#auth-heading").textContent = login ? "Log in" : "Create an account";
   $("#auth-lead").textContent = login
-    ? "Each client has their own numbered photo lists, like Office or House."
-    : "Register, then take photos. You can make separate lists, each starting at number 1.";
+    ? "Each client has their own folders, like Office or House."
+    : "Register, then make a folder for each place. Open a folder to take photos. Each folder starts at number 1.";
   $("#auth-error").textContent = "";
 }
 
@@ -496,7 +527,7 @@ function folderCard({ title, subtitle, meta, onClick }) {
   btn.innerHTML = `
     <span class="folder-icon" aria-hidden="true">📁</span>
     <h2>${escapeHtml(title)}</h2>
-    <p>${escapeHtml(subtitle || "")}</p>
+    ${subtitle ? `<p>${escapeHtml(subtitle)}</p>` : ""}
     <p class="meta">${escapeHtml(meta || "")}</p>`;
   btn.addEventListener("click", onClick);
   return btn;
@@ -504,6 +535,7 @@ function folderCard({ title, subtitle, meta, onClick }) {
 
 async function showAdminClients() {
   viewingClient = null;
+  currentInventory = null;
   showView("admin");
   $("#admin-heading").textContent = "Clients";
   $("#admin-crumb").innerHTML = "Clients";
@@ -514,12 +546,11 @@ async function showAdminClients() {
   $("#admin-empty").hidden = rows.length > 0;
   if (!rows.length) return;
   for (const c of rows) {
-    const lists = c.listCount === 1 ? "1 list" : `${c.listCount} lists`;
-    const itemsLabel = c.itemCount === 1 ? "1 item" : `${c.itemCount} items`;
+    const lists = c.listCount === 1 ? "1 folder" : `${c.listCount} folders`;
     folders.appendChild(folderCard({
       title: c.name,
       subtitle: c.email,
-      meta: `${lists} · ${itemsLabel}`,
+      meta: `${lists} · ${itemsLabel(c.itemCount)}`,
       onClick: () => showAdminClient(c)
     }));
   }
@@ -527,20 +558,21 @@ async function showAdminClients() {
 
 async function showAdminClient(client) {
   viewingClient = client;
+  currentInventory = null;
   showView("admin");
   $("#admin-heading").textContent = client.name;
   $("#admin-crumb").innerHTML = `<button type="button" id="crumb-clients">Clients</button> / ${escapeHtml(client.name)}`;
   $("#crumb-clients").addEventListener("click", () => showAdminClients());
   const data = await api(`/api/admin/clients/${client.id}`);
+  inventories = data.inventories || [];
   const folders = $("#admin-folders");
   folders.replaceChildren();
-  $("#admin-empty").hidden = (data.inventories || []).length > 0;
-  for (const inv of data.inventories || []) {
-    const itemsLabel = inv.itemCount === 1 ? "1 item" : `${inv.itemCount} items`;
+  $("#admin-empty").hidden = inventories.length > 0;
+  for (const inv of inventories) {
     folders.appendChild(folderCard({
       title: inv.name,
       subtitle: client.name,
-      meta: itemsLabel,
+      meta: itemsLabel(inv.itemCount),
       onClick: () => openAdminList(client, inv)
     }));
   }
@@ -549,19 +581,9 @@ async function showAdminClient(client) {
 async function openAdminList(client, inv) {
   viewingClient = client;
   currentInventory = inv;
-  inventories = [inv];
   setReadOnly(true, `Viewing ${client.name} — ${inv.name} (read only)`);
+  searchInput.value = "";
   showView("app");
-  renderListTabs();
-  await refresh();
-}
-
-async function openOwnInventories() {
-  viewingClient = null;
-  setReadOnly(false);
-  currentInventory = null;
-  showView("app");
-  await loadInventories(user.id);
   await refresh();
 }
 
@@ -572,25 +594,22 @@ async function afterLogin(nextUser, lists) {
     setReadOnly(false);
     await showAdminClients();
   } else {
-    await openOwnInventories();
+    await showFoldersHome();
   }
 }
 
 async function createList() {
-  const name = await askName({ title: "New list" });
+  const name = await askName({ title: "New folder" });
   if (!name) return;
   const data = await api("/api/inventories", { method: "POST", body: JSON.stringify({ name }) });
   inventories.push(data.inventory);
-  currentInventory = data.inventory;
-  renderListTabs();
-  searchInput.value = "";
-  await refresh();
-  toast(`Created “${data.inventory.name}”. Numbers in this list start at 1.`);
+  renderUserFolders();
+  toast(`Created “${data.inventory.name}”. Open it to start at number 1.`);
 }
 
 async function renameList() {
   if (!currentInventory || readOnly) return;
-  const name = await askName({ title: "Rename list", value: currentInventory.name });
+  const name = await askName({ title: "Rename folder", value: currentInventory.name });
   if (!name || name === currentInventory.name) return;
   const data = await api(`/api/inventories/${currentInventory.id}`, {
     method: "PATCH",
@@ -599,30 +618,29 @@ async function renameList() {
   currentInventory = data.inventory;
   const idx = inventories.findIndex((i) => i.id === currentInventory.id);
   if (idx >= 0) inventories[idx] = currentInventory;
-  renderListTabs();
   await refresh();
-  toast("List renamed.");
+  toast("Folder renamed.");
 }
 
 async function deleteList() {
   if (!currentInventory || readOnly) return;
   if (inventories.length <= 1) {
-    toast("You need to keep at least one list. Create another list first.", { error: true });
+    toast("You need to keep at least one folder. Create another folder first.", { error: true });
     return;
   }
   const ok = await confirmAction({
     title: `Delete “${currentInventory.name}”?`,
-    body: `This will delete the list and all photos in it. This cannot be undone.`,
-    okLabel: "Delete list",
+    body: `This will delete the folder and all photos in it. This cannot be undone.`,
+    okLabel: "Delete folder",
     danger: true
   });
   if (!ok) return;
   const data = await api(`/api/inventories/${currentInventory.id}`, { method: "DELETE" });
   inventories = data.inventories || [];
-  currentInventory = inventories[0];
-  renderListTabs();
-  await refresh();
-  toast("List deleted.");
+  currentInventory = null;
+  items = [];
+  toast("Folder deleted.");
+  await showFoldersHome();
 }
 
 function bind() {
@@ -672,7 +690,8 @@ function bind() {
   galleryInput.addEventListener("change", (e) => handlePhotoFile(e.target.files && e.target.files[0]));
   searchInput.addEventListener("input", () => refresh());
 
-  $("#btn-new-list").addEventListener("click", () => createList().catch((err) => toast(err.message, { error: true })));
+  $("#btn-new-folder").addEventListener("click", () => createList().catch((err) => toast(err.message, { error: true })));
+  $("#btn-back-folders").addEventListener("click", () => backToFolders().catch((err) => toast(err.message, { error: true })));
   $("#btn-rename-list").addEventListener("click", () => renameList().catch((err) => toast(err.message, { error: true })));
   $("#btn-delete-list").addEventListener("click", () => deleteList().catch((err) => toast(err.message, { error: true })));
 
@@ -700,7 +719,7 @@ function bind() {
     menuDialog.close();
     try { await showAdminClients(); } catch (err) { toast(err.message, { error: true }); }
   });
-  $("#btn-open-inventory").addEventListener("click", () => openOwnInventories().catch((err) => toast(err.message, { error: true })));
+  $("#btn-open-inventory").addEventListener("click", () => showFoldersHome().catch((err) => toast(err.message, { error: true })));
   $("#btn-logout").addEventListener("click", async () => {
     menuDialog.close();
     await api("/api/logout", { method: "POST" });

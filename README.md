@@ -8,18 +8,18 @@ This is a **test app**, hosted as a separate service on the existing Hetzner ser
 
 ## How a client uses it
 
-1. Open the link and tap **Register**. Enter a name, email and password (at least 8 characters). You start with a list called **My Inventory**.
-2. Use **New list**, **Rename**, or **Delete list** (with confirmation) to keep separate inventories, such as Office and House. You must keep at least one list.
-3. Switch lists with the tabs at the top. Tap **Take photo** and photograph the item.
-4. The next number for that list appears large on screen — put that sticker on the item.
+1. Open the link and tap **Register**. Enter a name, email and password (at least 8 characters). The first page shows your folders, with no photos yet. You start with a folder called **My Inventory**.
+2. Tap a folder to open it and see its numbered photos. Use **Back to folders** to return to the folder page.
+3. On the folder page, tap **New folder** to add a place such as Office or House. Inside a folder you can **Rename** or **Delete folder** (with confirmation). You must keep at least one folder.
+4. Inside a folder, tap **Take photo** and photograph the item. The next number for that folder appears large on screen — put that sticker on the item.
 5. Optionally type a name or notes, then take the next photo.
-6. In the menu: **Download PDF (hard copy)**, CSV, or a full backup of the list you have open. The PDF title includes the list name.
+6. In the menu, while a folder is open: **Download PDF (hard copy)**, CSV, or a full backup of that folder. The PDF title includes the folder name.
 
 The same login works on another phone. Search finds items by number or name in the open list.
 
 ## Admin
 
-An admin login opens a folder for each client (name, email, number of lists and items). Opening a client shows their lists; opening a list shows the numbered items and photos, read-only. Admin can download that list’s PDF or CSV, but cannot change another client’s items. Credentials are stored only in:
+An admin login opens a folder for each client (name, email, number of lists and items). Opening a client shows their folders (no photos). Opening a folder shows the numbered items and photos, read-only. Admin can download that list’s PDF or CSV, but cannot change another client’s items. Credentials are stored only in:
 
 - `/workspace/hattingh-inventory-admin.txt` (this computer)
 - `/root/hattingh-inventory-admin-password.txt` on the server

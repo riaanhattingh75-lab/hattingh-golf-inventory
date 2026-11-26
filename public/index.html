@@ -48,7 +48,7 @@
           <button type="button" id="tab-register" role="tab" aria-selected="false">Register</button>
         </div>
         <h1 id="auth-heading">Log in</h1>
-        <p class="auth-lead" id="auth-lead">Each client has their own numbered photo list.</p>
+        <p class="auth-lead" id="auth-lead">Each client has their own folders, like Office or House.</p>
         <p class="auth-error" id="auth-error" role="alert"></p>
         <form id="login-form">
           <label class="field"><span>Email</span><input type="email" id="login-email" required autocomplete="username"></label>
@@ -71,20 +71,31 @@
           <nav id="admin-crumb" class="crumb" aria-label="Admin folders">Clients</nav>
           <h1 id="admin-heading">Clients</h1>
         </div>
-        <button type="button" class="btn btn-ghost" id="btn-open-inventory" style="width:auto;min-height:44px;padding:8px 14px">My inventory</button>
+        <button type="button" class="btn btn-ghost" id="btn-open-inventory" style="width:auto;min-height:44px;padding:8px 14px">My folders</button>
       </div>
       <p id="admin-empty" class="empty" hidden>No clients yet.</p>
       <div id="admin-folders" class="folder-grid"></div>
     </section>
 
+    <section id="folders-view" class="folders-wrap" hidden>
+      <div class="list-head folders-head">
+        <div>
+          <h1 id="folders-heading">Your folders</h1>
+          <p id="folders-lead" class="folders-lead">Open a folder to see its photos. Each place, like Office or House, has its own numbers.</p>
+        </div>
+        <button type="button" class="btn btn-primary" id="btn-new-folder" style="width:auto;min-height:44px;padding:8px 16px">New folder</button>
+      </div>
+      <p id="folders-empty" class="empty" hidden>No folders yet. Tap New folder to add one.</p>
+      <div id="user-folders" class="folder-grid"></div>
+    </section>
+
     <section id="app-view" hidden>
       <p id="readonly-banner" class="readonly-banner" hidden></p>
-      <div id="list-switcher" class="list-switcher">
-        <div id="list-tabs" class="list-tabs" role="tablist" aria-label="Your inventories"></div>
+      <div class="folder-toolbar">
+        <button type="button" class="btn btn-ghost" id="btn-back-folders">Back to folders</button>
         <div class="list-switcher-actions" id="list-owner-actions">
-          <button type="button" class="btn btn-ghost btn-small" id="btn-new-list">New list</button>
           <button type="button" class="btn btn-ghost btn-small" id="btn-rename-list">Rename</button>
-          <button type="button" class="btn btn-ghost btn-small" id="btn-delete-list">Delete list</button>
+          <button type="button" class="btn btn-ghost btn-small" id="btn-delete-list">Delete folder</button>
         </div>
       </div>
       <div class="capture-bar" id="capture-bar">
@@ -111,7 +122,7 @@
         <div id="item-grid" class="item-grid"></div>
       </section>
       <p class="storage-note">
-        This is a test app. Your lists are saved to your account, so you can open them on another phone after you log in. Use separate lists for places like Office and House.
+        This is a test app. Your lists are saved to your account, so you can open them on another phone after you log in. Use a separate folder for each place, like Office and House.
         Download a PDF for a hard copy, and use <strong>Backup</strong> in the menu to keep a copy.
       </p>
     </section>
@@ -169,9 +180,9 @@
 
   <dialog id="name-dialog" class="sheet sheet-narrow" aria-labelledby="name-dialog-title">
     <form class="sheet-body" id="name-dialog-form">
-      <h2 id="name-dialog-title">New list</h2>
+      <h2 id="name-dialog-title">New folder</h2>
       <label class="field">
-        <span>List name</span>
+        <span>Folder name</span>
         <input type="text" id="name-dialog-input" maxlength="80" required placeholder="e.g. Office, House">
       </label>
       <div class="sheet-actions">

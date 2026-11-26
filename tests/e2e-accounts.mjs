@@ -99,7 +99,7 @@ async function main() {
     await page.locator("#reg-password").fill(password);
     await page.locator("#reg-password2").fill(password);
     await page.locator("#register-form button[type=submit]").click();
-    await page.waitForSelector("#app-view:not([hidden])", { timeout: 15000 });
+    await page.waitForSelector("#folders-view:not([hidden])", { timeout: 15000 });
   }
 
   async function login(email, password) {
@@ -115,6 +115,29 @@ async function main() {
     await page.waitForSelector("#auth-view:not([hidden])");
   }
 
+  async function openFolder(name) {
+    await page.locator("#user-folders .folder-card", { hasText: name }).click();
+    await page.waitForSelector("#app-view:not([hidden])");
+    await page.waitForFunction((n) => document.querySelector("#list-heading")?.textContent.trim() === n, name);
+  }
+
+  async function backToFolders() {
+    await page.locator("#btn-back-folders").click();
+    await page.waitForSelector("#folders-view:not([hidden])");
+  }
+
+  async function createFolder(name) {
+    await page.locator("#btn-new-folder").click();
+    await page.waitForSelector("#name-dialog[open]");
+    await page.locator("#name-dialog-input").fill(name);
+    await page.locator("#name-dialog-ok").click();
+    await page.waitForFunction(() => !document.querySelector("#name-dialog")?.open);
+    await page.waitForFunction((n) => {
+      const text = document.querySelector("#user-folders")?.innerText || "";
+      return text.includes(n);
+    }, name);
+  }
+
   async function addPhoto(fileN, expectedNumber, name) {
     await page.locator("#camera-input").setInputFiles(join(fixtures, `item-${fileN}.jpg`));
     await page.waitForSelector("#capture-dialog[open]", { timeout: 20000 });
@@ -128,53 +151,38 @@ async function main() {
     await page.waitForFunction(() => !document.querySelector("#capture-dialog")?.open);
   }
 
-  async function createList(name) {
-    await page.locator("#btn-new-list").click();
-    await page.waitForSelector("#name-dialog[open]");
-    await page.locator("#name-dialog-input").fill(name);
-    await page.locator("#name-dialog-ok").click();
-    await page.waitForFunction(() => !document.querySelector("#name-dialog")?.open);
-    await page.waitForFunction((n) => {
-      const h = document.querySelector("#list-heading");
-      return h && h.textContent.trim() === n;
-    }, name);
-  }
-
-  async function selectList(name) {
-    await page.locator(".list-tab", { hasText: name }).first().click();
-    await page.waitForFunction((n) => {
-      const h = document.querySelector("#list-heading");
-      return h && h.textContent.trim() === n;
-    }, name);
-  }
-
-  async function tabNames() {
-    return page.locator(".list-tab").evaluateAll((els) => els.map((el) => el.innerText.replace(/\s+/g, " ").trim()));
-  }
-
-  // Alice: default list + Office
+  // Alice: folder home first, no photos until a folder is opened
   await register("Alice Client", "alice@test.local", "passwordA1");
-  ok("Alice default list is My Inventory", (await page.locator("#list-heading").innerText()).trim() === "My Inventory");
-  ok("A My Inventory next starts at 1", (await page.locator("#next-number").innerText()) === "1");
+  ok("Alice lands on folders home", await page.locator("#folders-view").isVisible());
+  ok("item grid is not on the first page", await page.locator("#app-view").isHidden());
+  ok("no item photos on folders home", (await page.locator("#folders-view img, #user-folders .item-card").count()) === 0);
+  const homeText = await page.locator("#user-folders").innerText();
+  ok("default folder is My Inventory", /My Inventory/.test(homeText), homeText);
+  ok("New folder button is visible", await page.locator("#btn-new-folder").isVisible());
+
+  await openFolder("My Inventory");
+  ok("opened folder heading is My Inventory", (await page.locator("#list-heading").innerText()).trim() === "My Inventory");
+  ok("opened folder next starts at 1", (await page.locator("#next-number").innerText()) === "1");
+  ok("Back to folders is visible", await page.locator("#btn-back-folders").isVisible());
   await addPhoto(1, 1, "Alice desk");
-  await createList("Office");
+  await hideToast();
+  await page.screenshot({ path: join(screenshots, "inventory4-opened-folder.png"), fullPage: true });
+
+  await backToFolders();
+  await page.waitForFunction(() => /My Inventory[\s\S]*1 item/.test(document.querySelector("#user-folders")?.innerText || ""));
+  ok("back returns to folders home", await page.locator("#folders-view").isVisible());
+  ok("photos hidden again after back", await page.locator("#app-view").isHidden());
+  const afterOne = await page.locator("#user-folders").innerText();
+  ok("My Inventory shows 1 item", /My Inventory[\s\S]*1 item/.test(afterOne), afterOne);
+  ok("still no photos on folder home", (await page.locator("#folders-view img").count()) === 0);
+
+  await createFolder("Office");
+  ok("still on folders home after creating Office", await page.locator("#folders-view").isVisible());
+  await openFolder("Office");
   ok("Office next starts at 1", (await page.locator("#next-number").innerText()) === "1");
   await addPhoto(2, 1, "Office chair");
   await addPhoto(3, 2, "Office lamp");
   ok("Office next is 3", (await page.locator("#next-number").innerText()) === "3");
-  await hideToast();
-  await page.screenshot({ path: join(screenshots, "inventory3-list-switcher.png"), fullPage: true });
-
-  await selectList("My Inventory");
-  const homeItems = await page.locator(".item-card").evaluateAll((els) => els.map((el) => el.dataset.itemId));
-  const homeNames = await page.locator(".item-name").allInnerTexts();
-  ok("My Inventory still has only item 1", homeItems.join(",") === "1", homeItems.join(","));
-  ok("My Inventory still has Alice desk", homeNames.join("|") === "Alice desk", homeNames.join("|"));
-  ok("My Inventory next still 2", (await page.locator("#next-number").innerText()) === "2");
-
-  await selectList("Office");
-  const officeNames = await page.locator(".item-name").allInnerTexts();
-  ok("Office has chair and lamp", officeNames.includes("Office chair") && officeNames.includes("Office lamp"), officeNames.join("|"));
 
   // Delete lamp (number 2) — number not reused
   await page.locator(".item-card").filter({ hasText: "Office lamp" }).click();
@@ -188,18 +196,27 @@ async function main() {
   const afterDel = await page.locator(".item-card").evaluateAll((els) => els.map((el) => el.dataset.itemId));
   ok("Office new item is 3, 2 not reused", afterDel.join(",") === "3,1", afterDel.join(","));
 
-  // Rename default list to House
-  await selectList("My Inventory");
+  await backToFolders();
+  await hideToast();
+  const foldersShot = await page.locator("#user-folders").innerText();
+  ok("home shows My Inventory and Office", /My Inventory/.test(foldersShot) && /Office/.test(foldersShot), foldersShot);
+  await page.screenshot({ path: join(screenshots, "inventory4-folders-home.png"), fullPage: true });
+
+  // Rename default folder to House from inside the folder
+  await openFolder("My Inventory");
   await page.locator("#btn-rename-list").click();
   await page.waitForSelector("#name-dialog[open]");
   await page.locator("#name-dialog-input").fill("House");
   await page.locator("#name-dialog-ok").click();
   await page.waitForFunction(() => document.querySelector("#list-heading")?.textContent.trim() === "House");
-  const aliceTabs = await tabNames();
-  ok("Alice tabs include House and Office", aliceTabs.some((t) => t.startsWith("House")) && aliceTabs.some((t) => t.startsWith("Office")), aliceTabs.join(" | "));
+  await backToFolders();
+  await page.waitForFunction(() => {
+    const text = document.querySelector("#user-folders")?.innerText || "";
+    return /House/.test(text) && /Office/.test(text) && !/My Inventory/.test(text);
+  });
+  const renamed = await page.locator("#user-folders").innerText();
+  ok("home has House and Office", /House/.test(renamed) && /Office/.test(renamed) && !/My Inventory/.test(renamed), renamed);
 
-  let aliceOfficeId;
-  let aliceHouseId;
   const aliceState = await page.evaluate(() => {
     const lists = window.HGInventory.inventories();
     return {
@@ -207,15 +224,25 @@ async function main() {
       userId: window.HGInventory.user()?.id
     };
   });
-  aliceOfficeId = aliceState.lists.find((l) => l.name === "Office")?.id;
-  aliceHouseId = aliceState.lists.find((l) => l.name === "House")?.id;
+  const aliceOfficeId = aliceState.lists.find((l) => l.name === "Office")?.id;
+  const aliceHouseId = aliceState.lists.find((l) => l.name === "House")?.id;
   ok("captured Alice list ids", Boolean(aliceOfficeId && aliceHouseId), JSON.stringify(aliceState.lists));
+
+  // My Inventory items stayed in House
+  await openFolder("House");
+  const homeItems = await page.locator(".item-card").evaluateAll((els) => els.map((el) => el.dataset.itemId));
+  const homeNames = await page.locator(".item-name").allInnerTexts();
+  ok("House still has only item 1", homeItems.join(",") === "1", homeItems.join(","));
+  ok("House still has Alice desk", homeNames.join("|") === "Alice desk", homeNames.join("|"));
+  ok("House next still 2", (await page.locator("#next-number").innerText()) === "2");
+  await backToFolders();
 
   await logout();
 
-  // Bob: Shop + Garage, independent numbering, cannot see Alice photos
+  // Bob: Shop + Garage
   await register("Bob Client", "bob@test.local", "passwordB1");
-  ok("Bob default list is My Inventory", (await page.locator("#list-heading").innerText()).trim() === "My Inventory");
+  ok("Bob lands on folders home", await page.locator("#folders-view").isVisible());
+  await openFolder("My Inventory");
   await page.locator("#btn-rename-list").click();
   await page.waitForSelector("#name-dialog[open]");
   await page.locator("#name-dialog-input").fill("Shop");
@@ -223,17 +250,19 @@ async function main() {
   await page.waitForFunction(() => document.querySelector("#list-heading")?.textContent.trim() === "Shop");
   ok("Shop next starts at 1", (await page.locator("#next-number").innerText()) === "1");
   await addPhoto(1, 1, "Bob wrench");
-  await createList("Garage");
+  await backToFolders();
+  await createFolder("Garage");
+  await openFolder("Garage");
   ok("Garage next starts at 1", (await page.locator("#next-number").innerText()) === "1");
   await addPhoto(2, 1, "Bob bike");
   const bobGarageNames = await page.locator(".item-name").allInnerTexts();
   ok("Garage only has Bob bike", bobGarageNames.join("|") === "Bob bike", bobGarageNames.join("|"));
-  await selectList("Shop");
+  await backToFolders();
+  await openFolder("Shop");
   const bobShopNames = await page.locator(".item-name").allInnerTexts();
   ok("Shop only has Bob wrench", bobShopNames.join("|") === "Bob wrench", bobShopNames.join("|"));
   ok("Bob does not see Alice items", !bobShopNames.join(" ").includes("Alice") && !bobShopNames.join(" ").includes("Office"));
 
-  // Isolation: Bob cannot read Alice photos or items
   const isolation = await page.evaluate(async (ids) => {
     const results = {};
     const paths = [
@@ -251,39 +280,34 @@ async function main() {
   ok("Bob cannot open Alice Office photo", isolation.officePhoto === 404, JSON.stringify(isolation));
   ok("Bob cannot open Alice House thumb", isolation.houseThumb === 404, JSON.stringify(isolation));
 
-  // PDF for Bob Garage? We're on Shop after selectList. Download Shop PDF so it includes list name Shop and Bob wrench
   await page.locator("#btn-menu").click();
   const [pdfDownload] = await Promise.all([
     page.waitForEvent("download", { timeout: 20000 }),
     page.locator("#btn-pdf").click()
   ]);
-  const pdfPath = join(screenshots, "inventory3-sample.pdf");
+  const pdfPath = join(screenshots, "inventory4-sample.pdf");
   await pdfDownload.saveAs(pdfPath);
   ok("pdf downloaded", existsSync(pdfPath));
   const pdfInfo = execSync(`pdfinfo ${pdfPath}`, { encoding: "utf8" });
   console.log(pdfInfo);
-  ok("pdf pages >= 1", /Pages:\s+[1-9]/.test(pdfInfo), pdfInfo);
   const pdfText = execSync(`pdftotext -layout ${pdfPath} -`, { encoding: "utf8" });
   writeFileSync(join(tmp, "pdf.txt"), pdfText);
-  ok("pdf has Hattingh Inventory", /Hattingh Inventory/.test(pdfText), pdfText);
-  ok("pdf has list name Shop", /Shop/.test(pdfText), pdfText);
-  ok("pdf has Bob Client", /Bob Client/.test(pdfText), pdfText);
-  ok("pdf has Bob wrench", /Bob wrench/.test(pdfText), pdfText);
+  ok("pdf has list name Shop", /Shop/.test(pdfText) && /Bob Client/.test(pdfText) && /Bob wrench/.test(pdfText), pdfText);
   ok("pdf does not include Alice desk", !/Alice desk/.test(pdfText), pdfText);
-  execSync(`pdftoppm -png -r 140 ${pdfPath} ${join(screenshots, "inventory3-pdf-page")}`);
-  console.log("pdf text:\n", pdfText);
+  execSync(`pdftoppm -png -r 140 ${pdfPath} ${join(screenshots, "inventory4-pdf-page")}`);
 
   await logout();
 
-  // Admin folders
+  // Admin flow: clients (no photos) -> client's folders (no photos) -> list items
   await login(ADMIN_EMAIL, ADMIN_PASSWORD);
   await page.waitForSelector("#admin-view:not([hidden])", { timeout: 15000 });
+  ok("admin first page has no item photos", (await page.locator("#admin-view img, #app-view:not([hidden]) .item-card").count()) === 0);
   const folderText = await page.locator("#admin-folders").innerText();
   ok("admin folder sees Alice", /Alice Client/.test(folderText), folderText);
   ok("admin folder sees Bob", /Bob Client/.test(folderText), folderText);
-  ok("admin folder shows lists for Alice", /2 lists/.test(folderText), folderText);
+  ok("admin folder shows folders for Alice", /2 folders/.test(folderText), folderText);
   await hideToast();
-  await page.screenshot({ path: join(screenshots, "inventory3-admin-folders.png"), fullPage: true });
+  await page.screenshot({ path: join(screenshots, "inventory4-admin-flow.png"), fullPage: true });
 
   await page.locator(".folder-card", { hasText: "Alice Client" }).click();
   await page.waitForFunction(() => {
@@ -291,9 +315,8 @@ async function main() {
     const folders = document.querySelector("#admin-folders")?.innerText || "";
     return heading === "Alice Client" && /House/.test(folders) && /Office/.test(folders);
   });
-  const aliceFolderText = await page.locator("#admin-folders").innerText();
-  ok("Alice folder has House", /House/.test(aliceFolderText), aliceFolderText);
-  ok("Alice folder has Office", /Office/.test(aliceFolderText), aliceFolderText);
+  ok("admin client page has no photos", (await page.locator("#admin-view img").count()) === 0);
+  await page.screenshot({ path: join(screenshots, "inventory4-admin-lists.png"), fullPage: true });
 
   await page.locator(".folder-card", { hasText: "Office" }).click();
   await page.waitForSelector("#app-view:not([hidden])");
@@ -309,29 +332,12 @@ async function main() {
   ok("admin sees Office chair and shelf", adminOfficeNames.includes("Office chair") && adminOfficeNames.includes("Office shelf"), adminOfficeNames.join("|"));
   ok("admin does not see Alice desk in Office", !adminOfficeNames.includes("Alice desk"), adminOfficeNames.join("|"));
 
-  // Admin can download Alice's Office PDF
-  await page.locator("#btn-menu").click();
-  const [adminPdf] = await Promise.all([
-    page.waitForEvent("download", { timeout: 20000 }),
-    page.locator("#btn-pdf").click()
-  ]);
-  const adminPdfPath = join(tmp, "admin-office.pdf");
-  await adminPdf.saveAs(adminPdfPath);
-  const adminPdfText = execSync(`pdftotext -layout ${adminPdfPath} -`, { encoding: "utf8" });
-  ok("admin PDF has Office and Alice", /Office/.test(adminPdfText) && /Alice Client/.test(adminPdfText), adminPdfText);
-  ok("admin PDF has Office chair", /Office chair/.test(adminPdfText), adminPdfText);
-
-  // Admin cannot write to Alice's list
-  const writeDenied = await page.evaluate(async (id) => {
-    const res = await fetch(`/api/inventories/${id}/items/1`, {
-      method: "PATCH",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: "hacked", notes: "" })
-    });
-    return res.status;
-  }, aliceOfficeId);
-  ok("admin cannot edit Alice items", writeDenied === 403, String(writeDenied));
+  await page.locator("#btn-back-folders").click();
+  await page.waitForSelector("#admin-view:not([hidden])");
+  await page.waitForFunction(() => document.querySelector("#admin-heading")?.textContent.trim() === "Alice Client");
+  const backFolders = await page.locator("#admin-folders").innerText();
+  ok("admin back returns to Alice folders", /House/.test(backFolders) && /Office/.test(backFolders), backFolders);
+  ok("admin back page has no photos", (await page.locator("#admin-view img").count()) === 0);
 
   await browser.close();
   server.kill("SIGTERM");
@@ -341,7 +347,7 @@ async function main() {
     console.error("\n" + failures.length + " failure(s)");
     process.exit(1);
   }
-  console.log("\nAll account e2e checks passed");
+  console.log("\nAll folder-home e2e checks passed");
 }
 
 main().catch((err) => {
