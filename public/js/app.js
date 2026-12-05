@@ -123,12 +123,68 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
+function insuranceClientQuery() {
+  if (viewingClient && Number(viewingClient.id) !== Number(user?.id)) {
+    return `?clientId=${viewingClient.id}`;
+  }
+  return "";
+}
+
+function allInsurancePdfUrl() {
+  return `/api/insurance.pdf${insuranceClientQuery()}`;
+}
+
+function allInsuranceCsvUrl() {
+  return `/api/insurance.csv${insuranceClientQuery()}`;
+}
+
 function updateMenuButtons() {
   const listOpen = currentView === "app" && Boolean(currentInventory);
+  const allOpen = listOpen || currentView === "folders" || (currentView === "admin" && Boolean(viewingClient));
   $("#btn-pdf").hidden = !listOpen;
   $("#btn-export-csv").hidden = !listOpen;
+  $("#btn-insurance-pdf").hidden = !listOpen;
+  $("#btn-insurance-csv").hidden = !listOpen;
+  $("#btn-insurance-all-pdf-menu").hidden = !allOpen;
+  $("#btn-insurance-all-csv-menu").hidden = !allOpen;
+  $("#insurance-menu-label").hidden = !allOpen;
   $("#btn-backup").hidden = !listOpen || readOnly;
   $("#btn-import").hidden = !listOpen || readOnly;
+  const adminIns = $("#admin-insurance-actions");
+  if (adminIns) adminIns.hidden = !(currentView === "admin" && viewingClient);
+}
+
+function itemPatchFrom(prefix) {
+  return {
+    name: $(`#${prefix}-name`).value,
+    notes: $(`#${prefix}-notes`).value,
+    brand: $(`#${prefix}-brand`).value,
+    serialNumber: $(`#${prefix}-serial`).value,
+    purchaseDate: $(`#${prefix}-purchase-date`).value,
+    value: $(`#${prefix}-value`).value
+  };
+}
+
+function fillItemFields(prefix, item) {
+  $(`#${prefix}-brand`).value = item.brand || "";
+  $(`#${prefix}-serial`).value = item.serial_number || item.serialNumber || "";
+  $(`#${prefix}-purchase-date`).value = item.purchase_date || item.purchaseDate || "";
+  if (item.value === 0 || item.value) {
+    const n = Number(item.value);
+    $(`#${prefix}-value`).value = Number.isInteger(n) ? String(n) : n.toFixed(2);
+  } else if (item.value_cents != null) {
+    const n = Number(item.value_cents) / 100;
+    $(`#${prefix}-value`).value = Number.isInteger(n) ? String(n) : n.toFixed(2);
+  } else {
+    $(`#${prefix}-value`).value = "";
+  }
+}
+
+function setInsuranceFieldsDisabled(on) {
+  for (const id of ["detail-value", "detail-brand", "detail-serial", "detail-purchase-date"]) {
+    const el = document.getElementById(id);
+    if (el) el.disabled = on;
+  }
 }
 
 function setReadOnly(on, label = "") {
@@ -140,6 +196,7 @@ function setReadOnly(on, label = "") {
   $("#btn-replace-photo").hidden = on;
   detailName.disabled = on;
   detailNotes.disabled = on;
+  setInsuranceFieldsDisabled(on);
   updateMenuButtons();
 }
 
@@ -294,6 +351,7 @@ function openCapture(item) {
   capturePhoto.alt = `Item ${item.number}`;
   captureName.value = item.name || "";
   captureNotes.value = item.notes || "";
+  fillItemFields("capture", item);
   if (!captureDialog.open) captureDialog.showModal();
   captureName.focus({ preventScroll: true });
 }
@@ -302,7 +360,7 @@ async function persistCaptureFields() {
   if (!currentCaptureId || readOnly) return;
   await api(`${invPath(`/items/${currentCaptureId}`)}`, {
     method: "PATCH",
-    body: JSON.stringify({ name: captureName.value, notes: captureNotes.value })
+    body: JSON.stringify(itemPatchFrom("capture"))
   });
 }
 
@@ -336,6 +394,7 @@ async function openDetail(number) {
   detailPhoto.alt = itemTitle(item);
   detailName.value = item.name || "";
   detailNotes.value = item.notes || "";
+  fillItemFields("detail", item);
   detailMeta.textContent = item.created_at ? `Added ${formatDate(item.created_at)}` : "";
   if (!detailDialog.open) detailDialog.showModal();
 }
@@ -344,7 +403,7 @@ async function persistDetailFields() {
   if (!currentDetailId || readOnly) return;
   await api(`${invPath(`/items/${currentDetailId}`)}`, {
     method: "PATCH",
-    body: JSON.stringify({ name: detailName.value, notes: detailNotes.value })
+    body: JSON.stringify(itemPatchFrom("detail"))
   });
 }
 
@@ -697,6 +756,11 @@ function bind() {
 
   $("#btn-menu").addEventListener("click", () => menuDialog.showModal());
   $("#menu-close").addEventListener("click", () => menuDialog.close());
+  function startInsuranceDownload(url, label) {
+    if (menuDialog.open) menuDialog.close();
+    downloadUrl(url);
+    toast(label);
+  }
   $("#btn-pdf").addEventListener("click", () => {
     if (!currentInventory) return;
     menuDialog.close();
@@ -708,6 +772,22 @@ function bind() {
     menuDialog.close();
     downloadUrl(invPath("/export.csv"));
   });
+  $("#btn-insurance-pdf").addEventListener("click", () => {
+    if (!currentInventory) return;
+    startInsuranceDownload(invPath("/insurance.pdf"), "Downloading insurance file…");
+  });
+  $("#btn-insurance-csv").addEventListener("click", () => {
+    if (!currentInventory) return;
+    startInsuranceDownload(invPath("/insurance.csv"), "Downloading insurance CSV…");
+  });
+  const allPdf = () => startInsuranceDownload(allInsurancePdfUrl(), "Downloading insurance file…");
+  const allCsv = () => startInsuranceDownload(allInsuranceCsvUrl(), "Downloading insurance CSV…");
+  $("#btn-insurance-all-pdf").addEventListener("click", allPdf);
+  $("#btn-insurance-all-csv").addEventListener("click", allCsv);
+  $("#btn-insurance-all-pdf-menu").addEventListener("click", allPdf);
+  $("#btn-insurance-all-csv-menu").addEventListener("click", allCsv);
+  $("#btn-admin-insurance-pdf").addEventListener("click", allPdf);
+  $("#btn-admin-insurance-csv").addEventListener("click", allCsv);
   $("#btn-backup").addEventListener("click", () => {
     if (!currentInventory || readOnly) return;
     menuDialog.close();
@@ -735,6 +815,11 @@ function bind() {
 
   captureName.addEventListener("input", scheduleCaptureSave);
   captureNotes.addEventListener("input", scheduleCaptureSave);
+  for (const id of ["capture-value", "capture-brand", "capture-serial", "capture-purchase-date"]) {
+    const el = document.getElementById(id);
+    el.addEventListener("input", scheduleCaptureSave);
+    el.addEventListener("change", scheduleCaptureSave);
+  }
   $("#btn-take-another").addEventListener("click", async () => {
     await closeCapture();
     cameraInput.click();
@@ -744,6 +829,11 @@ function bind() {
 
   detailName.addEventListener("input", scheduleDetailSave);
   detailNotes.addEventListener("input", scheduleDetailSave);
+  for (const id of ["detail-value", "detail-brand", "detail-serial", "detail-purchase-date"]) {
+    const el = document.getElementById(id);
+    el.addEventListener("input", scheduleDetailSave);
+    el.addEventListener("change", scheduleDetailSave);
+  }
   $("#btn-detail-close").addEventListener("click", () => closeDetail());
   $("#btn-delete").addEventListener("click", () => deleteCurrentDetail());
   $("#btn-replace-photo").addEventListener("click", () => { if (!readOnly) $("#replace-input").click(); });

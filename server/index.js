@@ -6,7 +6,7 @@ import jwt from "jsonwebtoken";
 import multer from "multer";
 import * as db from "./db.js";
 import * as models from "./models.js";
-import { buildInventoryPdf, stamp, safeFilename } from "./pdf.js";
+import { buildInventoryPdf, buildInsurancePdf, insuranceFilename, stamp, safeFilename } from "./pdf.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, "..");
@@ -350,7 +350,14 @@ app.patch("/api/inventories/:id/items/:number", requireAuth, async (req, res) =>
     const inv = await loadInventory(req, req.params.id, { write: true });
     const number = Number(req.params.number);
     if (!Number.isFinite(number)) return res.status(400).json({ error: "Invalid item number." });
-    const item = await models.updateItem(inv.id, number, { name: req.body?.name, notes: req.body?.notes });
+    const item = await models.updateItem(inv.id, number, {
+      name: req.body?.name,
+      notes: req.body?.notes,
+      brand: req.body?.brand,
+      serialNumber: req.body?.serialNumber ?? req.body?.serial_number,
+      purchaseDate: req.body?.purchaseDate ?? req.body?.purchase_date,
+      value: req.body?.value
+    });
     if (!item) return res.status(404).json({ error: "Item not found." });
     res.json({ item });
   } catch (err) {
@@ -416,9 +423,19 @@ app.get("/api/inventories/:id/export.csv", requireAuth, async (req, res) => {
     const inv = await loadInventory(req, req.params.id);
     const client = await models.findClientById(inv.client_id);
     const items = (await models.listItems(inv.id)).slice().sort((a, b) => a.number - b.number);
-    const lines = ["number,name,notes,date"];
+    const lines = ["number,name,notes,brand,serial_number,purchase_date,value_zar,date"];
     for (const it of items) {
-      lines.push([it.number, csvEscape(it.name || ""), csvEscape(it.notes || ""), csvEscape(csvDate(it.created_at))].join(","));
+      const value = it.value_cents == null ? "" : (Number(it.value_cents) / 100).toFixed(2);
+      lines.push([
+        it.number,
+        csvEscape(it.name || ""),
+        csvEscape(it.notes || ""),
+        csvEscape(it.brand || ""),
+        csvEscape(it.serial_number || ""),
+        csvEscape(it.purchase_date || ""),
+        value,
+        csvEscape(csvDate(it.created_at))
+      ].join(","));
     }
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="${filenameList(inv, client, "csv")}"`);
@@ -435,7 +452,7 @@ app.get("/api/inventories/:id/backup.json", requireAuth, async (req, res) => {
     const client = await models.findClientById(inv.client_id);
     const payload = {
       app: "hattingh-inventory",
-      version: 3,
+      version: 4,
       exportedAt: new Date().toISOString(),
       client: { name: client?.name, email: client?.email },
       inventory: { name: inv.name, nextNumber: inv.next_number },
@@ -444,6 +461,11 @@ app.get("/api/inventories/:id/backup.json", requireAuth, async (req, res) => {
         number: it.number,
         name: it.name || "",
         notes: it.notes || "",
+        brand: it.brand || "",
+        serialNumber: it.serial_number || "",
+        purchaseDate: it.purchase_date || "",
+        value: it.value,
+        value_cents: it.value_cents,
         createdAt: it.created_at,
         updatedAt: it.updated_at,
         photo: it.photo ? `data:image/jpeg;base64,${Buffer.from(it.photo).toString("base64")}` : null,
@@ -473,6 +495,11 @@ app.post("/api/inventories/:id/backup", requireAuth, async (req, res) => {
         number: raw.number || raw.id,
         name: raw.name,
         notes: raw.notes,
+        brand: raw.brand,
+        serialNumber: raw.serialNumber || raw.serial_number,
+        purchaseDate: raw.purchaseDate || raw.purchase_date,
+        value: raw.value,
+        value_cents: raw.value_cents,
         createdAt: raw.createdAt || raw.created_at,
         updatedAt: raw.updatedAt || raw.updated_at,
         photo,
@@ -502,6 +529,141 @@ app.get("/api/inventories/:id/inventory.pdf", requireAuth, async (req, res) => {
     res.send(pdf);
   } catch (err) {
     sendErr(res, err, "Could not build the PDF.");
+  }
+});
+
+
+function insuranceCsv(client, lists) {
+  const lines = ["folder,number,name,description,brand,serial_number,purchase_date,value_zar,date_added"];
+  let grand = 0;
+  for (const folder of lists) {
+    let sub = 0;
+    let valued = 0;
+    const items = (folder.items || []).slice().sort((a, b) => a.number - b.number);
+    for (const it of items) {
+      const value = it.value_cents == null ? "" : (Number(it.value_cents) / 100).toFixed(2);
+      if (it.value_cents != null) {
+        sub += Number(it.value_cents);
+        valued += 1;
+      }
+      lines.push([
+        csvEscape(folder.name || ""),
+        it.number,
+        csvEscape(it.name || ""),
+        csvEscape(it.notes || ""),
+        csvEscape(it.brand || ""),
+        csvEscape(it.serial_number || ""),
+        csvEscape(it.purchase_date || ""),
+        value,
+        csvEscape(csvDate(it.created_at))
+      ].join(","));
+    }
+    grand += sub;
+    lines.push([
+      csvEscape(`Subtotal — ${folder.name || "Folder"}`),
+      "", "", "", "", "", "",
+      (sub / 100).toFixed(2),
+      csvEscape(`${valued} of ${items.length} items have a value`)
+    ].join(","));
+  }
+  lines.push(["Grand total", "", "", "", "", "", "", (grand / 100).toFixed(2), ""].join(","));
+  return "\uFEFF" + lines.join("\r\n");
+}
+
+async function resolveExportClient(req) {
+  let clientId = req.user.id;
+  if (req.query.clientId) {
+    const requested = Number(req.query.clientId);
+    if (!Number.isFinite(requested)) {
+      const err = new Error("Invalid client.");
+      err.status = 400;
+      throw err;
+    }
+    const isSelf = requested === Number(req.user.id);
+    if (!isSelf && !req.user.isAdmin) {
+      const err = new Error("Admin only.");
+      err.status = 403;
+      throw err;
+    }
+    clientId = requested;
+  }
+  const client = await models.findClientById(clientId);
+  if (!client) {
+    const err = new Error("Client not found.");
+    err.status = 404;
+    throw err;
+  }
+  return client;
+}
+
+async function listsWithPhotos(clientId) {
+  const inventories = await models.listInventories(clientId);
+  const lists = [];
+  for (const inv of inventories) {
+    lists.push({ id: inv.id, name: inv.name, items: await models.getItemsWithPhotos(inv.id) });
+  }
+  return lists;
+}
+
+app.get("/api/inventories/:id/insurance.pdf", requireAuth, async (req, res) => {
+  try {
+    const inv = await loadInventory(req, req.params.id);
+    const client = await models.findClientById(inv.client_id);
+    const items = await models.getItemsWithPhotos(inv.id);
+    const pdf = await buildInsurancePdf({
+      clientName: client?.name,
+      clientEmail: client?.email,
+      lists: [{ name: inv.name, items }],
+      scopeLabel: inv.name
+    });
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="${insuranceFilename(client, inv.name, "pdf")}"`);
+    res.send(pdf);
+  } catch (err) {
+    sendErr(res, err, "Could not build the insurance file.");
+  }
+});
+
+app.get("/api/inventories/:id/insurance.csv", requireAuth, async (req, res) => {
+  try {
+    const inv = await loadInventory(req, req.params.id);
+    const client = await models.findClientById(inv.client_id);
+    const items = await models.getItemsWithPhotos(inv.id);
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="${insuranceFilename(client, inv.name, "csv")}"`);
+    res.send(insuranceCsv(client, [{ name: inv.name, items }]));
+  } catch (err) {
+    sendErr(res, err, "Could not export the insurance list.");
+  }
+});
+
+app.get("/api/insurance.pdf", requireAuth, async (req, res) => {
+  try {
+    const client = await resolveExportClient(req);
+    const lists = await listsWithPhotos(client.id);
+    const pdf = await buildInsurancePdf({
+      clientName: client.name,
+      clientEmail: client.email,
+      lists,
+      scopeLabel: "All folders"
+    });
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="${insuranceFilename(client, "all-folders", "pdf")}"`);
+    res.send(pdf);
+  } catch (err) {
+    sendErr(res, err, "Could not build the insurance file.");
+  }
+});
+
+app.get("/api/insurance.csv", requireAuth, async (req, res) => {
+  try {
+    const client = await resolveExportClient(req);
+    const lists = await listsWithPhotos(client.id);
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="${insuranceFilename(client, "all-folders", "csv")}"`);
+    res.send(insuranceCsv(client, lists));
+  } catch (err) {
+    sendErr(res, err, "Could not export the insurance list.");
   }
 });
 

@@ -73,6 +73,10 @@
         </div>
         <button type="button" class="btn btn-ghost" id="btn-open-inventory" style="width:auto;min-height:44px;padding:8px 14px">My folders</button>
       </div>
+      <div class="insurance-actions" id="admin-insurance-actions" hidden>
+        <button type="button" class="btn btn-gold" id="btn-admin-insurance-pdf">Insurance file (King Price)</button>
+        <button type="button" class="btn btn-ghost" id="btn-admin-insurance-csv">Insurance CSV (Excel)</button>
+      </div>
       <p id="admin-empty" class="empty" hidden>No clients yet.</p>
       <div id="admin-folders" class="folder-grid"></div>
     </section>
@@ -84,6 +88,10 @@
           <p id="folders-lead" class="folders-lead">Open a folder to see its photos. Each place, like Office or House, has its own numbers.</p>
         </div>
         <button type="button" class="btn btn-primary" id="btn-new-folder" style="width:auto;min-height:44px;padding:8px 16px">New folder</button>
+      </div>
+      <div class="insurance-actions" id="folders-insurance-actions">
+        <button type="button" class="btn btn-gold" id="btn-insurance-all-pdf">Insurance file (King Price)</button>
+        <button type="button" class="btn btn-ghost" id="btn-insurance-all-csv">Insurance CSV (Excel)</button>
       </div>
       <p id="folders-empty" class="empty" hidden>No folders yet. Tap New folder to add one.</p>
       <div id="user-folders" class="folder-grid"></div>
@@ -123,7 +131,7 @@
       </section>
       <p class="storage-note">
         This is a test app. Your lists are saved to your account, so you can open them on another phone after you log in. Use a separate folder for each place, like Office and House.
-        Download a PDF for a hard copy, and use <strong>Backup</strong> in the menu to keep a copy.
+        Download a PDF for a hard copy, or an insurance file for King Price. Use <strong>Backup</strong> in the menu to keep a copy.
       </p>
     </section>
   </main>
@@ -148,6 +156,27 @@
         <span>Notes (optional)</span>
         <textarea id="capture-notes" rows="3" maxlength="500" placeholder="Anything you want to remember"></textarea>
       </label>
+      
+      <div class="field-row field-row-2">
+        <label class="field">
+          <span>Replacement value (optional)</span>
+          <span class="prefix-input"><em>R</em><input type="text" id="capture-value" inputmode="decimal" enterkeyhint="done" placeholder="e.g. 1500.00" autocomplete="off"></span>
+        </label>
+        <label class="field">
+          <span>Purchase date (optional)</span>
+          <input type="date" id="capture-purchase-date">
+        </label>
+      </div>
+      <div class="field-row field-row-2">
+        <label class="field">
+          <span>Brand / make (optional)</span>
+          <input type="text" id="capture-brand" maxlength="120" placeholder="e.g. Samsung">
+        </label>
+        <label class="field">
+          <span>Serial number (optional)</span>
+          <input type="text" id="capture-serial" maxlength="120" placeholder="If it has one">
+        </label>
+      </div>
       <div class="sheet-actions">
         <button type="button" class="btn btn-primary" id="btn-take-another">Take another photo</button>
         <button type="button" class="btn btn-ghost" id="btn-capture-done">Back to list</button>
@@ -171,6 +200,27 @@
         <span>Notes</span>
         <textarea id="detail-notes" rows="3" maxlength="500"></textarea>
       </label>
+      
+      <div class="field-row field-row-2">
+        <label class="field">
+          <span>Replacement value (optional)</span>
+          <span class="prefix-input"><em>R</em><input type="text" id="detail-value" inputmode="decimal" enterkeyhint="done" placeholder="e.g. 1500.00" autocomplete="off"></span>
+        </label>
+        <label class="field">
+          <span>Purchase date (optional)</span>
+          <input type="date" id="detail-purchase-date">
+        </label>
+      </div>
+      <div class="field-row field-row-2">
+        <label class="field">
+          <span>Brand / make (optional)</span>
+          <input type="text" id="detail-brand" maxlength="120" placeholder="e.g. Samsung">
+        </label>
+        <label class="field">
+          <span>Serial number (optional)</span>
+          <input type="text" id="detail-serial" maxlength="120" placeholder="If it has one">
+        </label>
+      </div>
       <div class="sheet-actions">
         <button type="button" class="btn btn-ghost" id="btn-replace-photo">Replace photo</button>
         <button type="button" class="btn btn-danger" id="btn-delete">Delete item</button>
@@ -212,11 +262,16 @@
       <p class="menu-lead">Add this page to your home screen for a full-screen camera button. On Samsung, open the browser menu and choose Add to Home screen.</p>
       <button type="button" class="btn btn-gold btn-block" id="btn-pdf">Download PDF (hard copy)</button>
       <button type="button" class="btn btn-ghost btn-block" id="btn-export-csv">Download CSV list</button>
+      <p class="menu-section" id="insurance-menu-label">Insurance (King Price)</p>
+      <button type="button" class="btn btn-gold btn-block" id="btn-insurance-pdf">This folder — insurance PDF</button>
+      <button type="button" class="btn btn-ghost btn-block" id="btn-insurance-csv">This folder — insurance CSV</button>
+      <button type="button" class="btn btn-ghost btn-block" id="btn-insurance-all-pdf-menu">All folders — insurance PDF</button>
+      <button type="button" class="btn btn-ghost btn-block" id="btn-insurance-all-csv-menu">All folders — insurance CSV</button>
       <button type="button" class="btn btn-ghost btn-block" id="btn-backup">Download full backup</button>
       <button type="button" class="btn btn-ghost btn-block" id="btn-import">Restore from backup</button>
       <button type="button" class="btn btn-ghost btn-block" id="btn-admin" hidden>Client register</button>
       <button type="button" class="btn btn-danger btn-block" id="btn-logout">Log out</button>
-      <p class="menu-foot">The PDF is a printable hard copy with photos. The CSV is a simple list. The backup includes the photos so you can restore the list later.</p>
+      <p class="menu-foot">The PDF is a printable hard copy with photos. The insurance file lists values for King Price — it is not an official insurer form. The CSV opens in Excel. The backup includes the photos so you can restore the list later.</p>
     </div>
   </dialog>
 

@@ -2,7 +2,94 @@ import bcrypt from "bcryptjs";
 import * as db from "./db.js";
 
 const ROUNDS = 12;
+
 export const DEFAULT_LIST_NAME = "My Inventory";
+
+const ITEM_META = `id, client_id, inventory_id, number, name, notes, brand, serial_number, purchase_date, value_cents, created_at, updated_at`;
+
+export function parseRandToCents(raw) {
+  if (raw === undefined) return undefined;
+  if (raw === null) return null;
+  const s0 = String(raw).trim();
+  if (s0 === "") return null;
+  let s = s0.replace(/R/gi, "").replace(/\s/g, "");
+  if (s.includes(",") && s.includes(".")) {
+    if (s.lastIndexOf(",") > s.lastIndexOf(".")) {
+      s = s.replace(/\./g, "").replace(",", ".");
+    } else {
+      s = s.replace(/,/g, "");
+    }
+  } else if (/,\d{1,2}$/.test(s)) {
+    s = s.replace(",", ".");
+  } else {
+    s = s.replace(/,/g, "");
+  }
+  const n = Number(s);
+  if (!Number.isFinite(n) || n < 0 || n > 1e9) {
+    const err = new Error("Please enter a replacement value in Rand, or leave it blank.");
+    err.status = 400;
+    throw err;
+  }
+  return Math.round(n * 100);
+}
+
+export function formatRand(cents) {
+  if (cents == null || cents === "") return "";
+  const n = Number(cents);
+  if (!Number.isFinite(n)) return "";
+  const sign = n < 0 ? "-" : "";
+  const abs = Math.abs(Math.round(n));
+  const whole = String(Math.floor(abs / 100));
+  const frac = String(abs % 100).padStart(2, "0");
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${sign}R ${grouped}.${frac}`;
+}
+
+export function normalizePurchaseDate(raw) {
+  if (raw === undefined) return undefined;
+  const s = String(raw || "").trim();
+  if (!s) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const err = new Error("Please use a purchase date like 2024-03-15, or leave it blank.");
+    err.status = 400;
+    throw err;
+  }
+  const d = new Date(`${s}T00:00:00`);
+  if (Number.isNaN(d.getTime())) {
+    const err = new Error("That purchase date is not valid.");
+    err.status = 400;
+    throw err;
+  }
+  return s;
+}
+
+export function shapeItem(row) {
+  if (!row) return null;
+  const cents = row.value_cents == null ? null : Number(row.value_cents);
+  return {
+    id: row.id,
+    client_id: row.client_id,
+    inventory_id: row.inventory_id,
+    number: row.number,
+    name: row.name || "",
+    notes: row.notes || "",
+    brand: row.brand || "",
+    serial_number: row.serial_number || "",
+    purchase_date: row.purchase_date || "",
+    value_cents: cents,
+    value: cents == null ? null : cents / 100,
+    created_at: row.created_at,
+    updated_at: row.updated_at
+  };
+}
+
+export function sumValueCents(items) {
+  return (items || []).reduce((sum, it) => {
+    const c = it.value_cents;
+    return c == null || c === "" ? sum : sum + Number(c);
+  }, 0);
+}
+
 
 export function normalizeEmail(email) {
   return String(email || "").trim().toLowerCase();
@@ -206,11 +293,15 @@ export async function deleteInventory(inventoryId, clientId) {
   return result.rowCount > 0;
 }
 
-export async function addItem(inventoryId, { name = "", notes = "", photo, thumb }) {
+export async function addItem(inventoryId, { name = "", notes = "", brand = "", serialNumber = "", purchaseDate = "", value, photo, thumb }) {
   const now = new Date().toISOString();
   const fields = {
     name: String(name || "").trim(),
     notes: String(notes || "").trim(),
+    brand: String(brand || "").trim().slice(0, 120),
+    serial: String(serialNumber || "").trim().slice(0, 120),
+    purchase: normalizePurchaseDate(purchaseDate) || null,
+    value_cents: parseRandToCents(value === undefined ? "" : value),
     photo,
     thumb: thumb || photo,
     now
@@ -221,13 +312,13 @@ export async function addItem(inventoryId, { name = "", notes = "", photo, thumb
       if (!inv) throw new Error("List not found");
       const number = inv.next_number;
       const row = await t.run(
-        `INSERT INTO items (client_id, inventory_id, number, name, notes, created_at, updated_at, photo, thumb)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         RETURNING id, client_id, inventory_id, number, name, notes, created_at, updated_at`,
-        [inv.client_id, inventoryId, number, fields.name, fields.notes, now, now, fields.photo, fields.thumb]
+        `INSERT INTO items (client_id, inventory_id, number, name, notes, brand, serial_number, purchase_date, value_cents, created_at, updated_at, photo, thumb)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         RETURNING ${ITEM_META}`,
+        [inv.client_id, inventoryId, number, fields.name, fields.notes, fields.brand, fields.serial, fields.purchase, fields.value_cents, now, now, fields.photo, fields.thumb]
       );
       await t.run("UPDATE inventories SET next_number = ? WHERE id = ?", [number + 1, inventoryId]);
-      return row.rows[0];
+      return shapeItem(row.rows[0]);
     });
   }
   return db.tx((t) => {
@@ -235,33 +326,31 @@ export async function addItem(inventoryId, { name = "", notes = "", photo, thumb
     if (!inv) throw new Error("List not found");
     const number = inv.next_number;
     t.run(
-      `INSERT INTO items (client_id, inventory_id, number, name, notes, created_at, updated_at, photo, thumb)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [inv.client_id, inventoryId, number, fields.name, fields.notes, now, now, fields.photo, fields.thumb]
+      `INSERT INTO items (client_id, inventory_id, number, name, notes, brand, serial_number, purchase_date, value_cents, created_at, updated_at, photo, thumb)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [inv.client_id, inventoryId, number, fields.name, fields.notes, fields.brand, fields.serial, fields.purchase, fields.value_cents, now, now, fields.photo, fields.thumb]
     );
     t.run("UPDATE inventories SET next_number = ? WHERE id = ?", [number + 1, inventoryId]);
-    return t.one(
-      `SELECT id, client_id, inventory_id, number, name, notes, created_at, updated_at
-       FROM items WHERE inventory_id = ? AND number = ?`,
+    return shapeItem(t.one(
+      `SELECT ${ITEM_META} FROM items WHERE inventory_id = ? AND number = ?`,
       [inventoryId, number]
-    );
+    ));
   });
 }
 
 export async function listItems(inventoryId) {
-  return db.all(
-    `SELECT id, client_id, inventory_id, number, name, notes, created_at, updated_at
-     FROM items WHERE inventory_id = ? ORDER BY number DESC`,
+  const rows = await db.all(
+    `SELECT ${ITEM_META} FROM items WHERE inventory_id = ? ORDER BY number DESC`,
     [inventoryId]
   );
+  return rows.map(shapeItem);
 }
 
 export async function getItem(inventoryId, number) {
-  return db.one(
-    `SELECT id, client_id, inventory_id, number, name, notes, created_at, updated_at
-     FROM items WHERE inventory_id = ? AND number = ?`,
+  return shapeItem(await db.one(
+    `SELECT ${ITEM_META} FROM items WHERE inventory_id = ? AND number = ?`,
     [inventoryId, number]
-  );
+  ));
 }
 
 export async function getItemMedia(inventoryId, number, kind = "photo") {
@@ -273,11 +362,11 @@ export async function getItemMedia(inventoryId, number, kind = "photo") {
 }
 
 export async function getItemsWithPhotos(inventoryId) {
-  return db.all(
-    `SELECT id, client_id, inventory_id, number, name, notes, created_at, updated_at, photo, thumb
-     FROM items WHERE inventory_id = ? ORDER BY number ASC`,
+  const rows = await db.all(
+    `SELECT ${ITEM_META}, photo, thumb FROM items WHERE inventory_id = ? ORDER BY number ASC`,
     [inventoryId]
   );
+  return rows.map((row) => ({ ...shapeItem(row), photo: row.photo, thumb: row.thumb }));
 }
 
 export async function updateItem(inventoryId, number, patch) {
@@ -285,17 +374,30 @@ export async function updateItem(inventoryId, number, patch) {
   if (!item) return null;
   const name = patch.name !== undefined ? String(patch.name || "").trim() : item.name;
   const notes = patch.notes !== undefined ? String(patch.notes || "").trim() : item.notes;
+  const brand = patch.brand !== undefined ? String(patch.brand || "").trim().slice(0, 120) : (item.brand || "");
+  const serial = (patch.serialNumber !== undefined ? patch.serialNumber : patch.serial_number) !== undefined
+    ? String(patch.serialNumber ?? patch.serial_number ?? "").trim().slice(0, 120)
+    : (item.serial_number || "");
+  let purchase = item.purchase_date || null;
+  if (patch.purchaseDate !== undefined || patch.purchase_date !== undefined) {
+    purchase = normalizePurchaseDate(patch.purchaseDate !== undefined ? patch.purchaseDate : patch.purchase_date);
+  }
+  let valueCents = item.value_cents;
+  if (patch.value !== undefined || patch.value_cents !== undefined) {
+    valueCents = patch.value_cents !== undefined ? parseRandToCents(patch.value_cents == null ? "" : (Number(patch.value_cents) / 100)) : parseRandToCents(patch.value);
+  }
   const now = new Date().toISOString();
   if (patch.photo) {
     await db.run(
-      `UPDATE items SET name = ?, notes = ?, updated_at = ?, photo = ?, thumb = ?
+      `UPDATE items SET name = ?, notes = ?, brand = ?, serial_number = ?, purchase_date = ?, value_cents = ?, updated_at = ?, photo = ?, thumb = ?
        WHERE inventory_id = ? AND number = ?`,
-      [name, notes, now, patch.photo, patch.thumb || patch.photo, inventoryId, number]
+      [name, notes, brand, serial, purchase, valueCents, now, patch.photo, patch.thumb || patch.photo, inventoryId, number]
     );
   } else {
     await db.run(
-      `UPDATE items SET name = ?, notes = ?, updated_at = ? WHERE inventory_id = ? AND number = ?`,
-      [name, notes, now, inventoryId, number]
+      `UPDATE items SET name = ?, notes = ?, brand = ?, serial_number = ?, purchase_date = ?, value_cents = ?, updated_at = ?
+       WHERE inventory_id = ? AND number = ?`,
+      [name, notes, brand, serial, purchase, valueCents, now, inventoryId, number]
     );
   }
   return getItem(inventoryId, number);
@@ -331,15 +433,32 @@ export async function replaceAllItems(inventoryId, { items, nextNumber }) {
       const thumb = raw.thumb
         ? (Buffer.isBuffer(raw.thumb) ? raw.thumb : Buffer.from(raw.thumb))
         : photo;
+      let valueCents = null;
+      try {
+        if (raw.value_cents != null && raw.value_cents !== "") valueCents = parseRandToCents(Number(raw.value_cents) / 100);
+        else if (raw.value !== undefined) valueCents = parseRandToCents(raw.value);
+      } catch {
+        valueCents = null;
+      }
+      let purchase = null;
+      try {
+        purchase = normalizePurchaseDate(raw.purchaseDate || raw.purchase_date) || null;
+      } catch {
+        purchase = null;
+      }
       return t.run(
-        `INSERT INTO items (client_id, inventory_id, number, name, notes, created_at, updated_at, photo, thumb)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO items (client_id, inventory_id, number, name, notes, brand, serial_number, purchase_date, value_cents, created_at, updated_at, photo, thumb)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           inv.client_id,
           inventoryId,
           number,
           String(raw.name || "").trim(),
           String(raw.notes || "").trim(),
+          String(raw.brand || "").trim().slice(0, 120),
+          String(raw.serialNumber || raw.serial_number || "").trim().slice(0, 120),
+          purchase,
+          valueCents,
           raw.createdAt || raw.created_at || now,
           raw.updatedAt || raw.updated_at || raw.createdAt || now,
           photo,

@@ -105,6 +105,21 @@ async function migratePg() {
     CREATE INDEX IF NOT EXISTS items_client_id_idx ON items (client_id);
     CREATE INDEX IF NOT EXISTS items_inventory_id_idx ON items (inventory_id);
   `);
+  await ensurePgItemColumn("value_cents", "INTEGER");
+  await ensurePgItemColumn("brand", "TEXT NOT NULL DEFAULT ''");
+  await ensurePgItemColumn("serial_number", "TEXT NOT NULL DEFAULT ''");
+  await ensurePgItemColumn("purchase_date", "TEXT");
+}
+
+async function ensurePgItemColumn(name, ddl) {
+  const col = await pool.query(
+    `SELECT 1 FROM information_schema.columns
+     WHERE table_name = 'items' AND column_name = $1`,
+    [name]
+  );
+  if (!col.rowCount) {
+    await pool.query(`ALTER TABLE items ADD COLUMN ${name} ${ddl}`);
+  }
 }
 
 function hasColumn(table, column) {
@@ -181,6 +196,16 @@ function migrateSqlite() {
     CREATE INDEX IF NOT EXISTS items_client_id_idx ON items (client_id);
     CREATE INDEX IF NOT EXISTS items_inventory_id_idx ON items (inventory_id);
   `);
+  addSqliteColumn("items", "value_cents", "INTEGER");
+  addSqliteColumn("items", "brand", "TEXT NOT NULL DEFAULT ''");
+  addSqliteColumn("items", "serial_number", "TEXT NOT NULL DEFAULT ''");
+  addSqliteColumn("items", "purchase_date", "TEXT");
+}
+
+function addSqliteColumn(table, column, ddl) {
+  if (!hasColumn(table, column)) {
+    sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+  }
 }
 
 function rowify(row) {

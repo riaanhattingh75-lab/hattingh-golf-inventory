@@ -14,6 +14,7 @@ This is a **test app**, hosted as a separate service on the existing Hetzner ser
 4. Inside a folder, tap **Take photo** and photograph the item. The next number for that folder appears large on screen — put that sticker on the item.
 5. Optionally type a name or notes, then take the next photo.
 6. In the menu, while a folder is open: **Download PDF (hard copy)**, CSV, or a full backup of that folder. The PDF title includes the folder name.
+7. For insurance, open an item and optionally add a replacement value in Rand, plus brand, serial number and purchase date if you have them. Leave them blank if you don't. On the folders page, or in the menu, tap **Insurance file (King Price)** for a printable PDF with photos, details, values and a total. There is also an Excel-friendly CSV. You can make one file for the open folder, or one file for all folders. This is a personal inventory — it is not an official King Price form, and it does not use their logo. Admin can download the same file for any client.
 
 The same login works on another phone. Search finds items by number or name in the open list.
 

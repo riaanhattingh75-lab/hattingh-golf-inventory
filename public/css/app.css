@@ -429,3 +429,30 @@ body.printing { background: #fff; color: #111; }
   gap: 8px;
 }
 #btn-back-folders { width: auto; min-height: 44px; padding: 8px 16px; font-weight: 800; }
+
+.field-row { display: grid; gap: 10px; }
+@media (min-width: 480px) {
+  .field-row-2 { grid-template-columns: 1fr 1fr; }
+}
+.prefix-input {
+  display: flex; align-items: center; gap: 8px;
+  min-height: 48px; padding: 0 12px 0 12px;
+  border-radius: 12px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--white);
+}
+.prefix-input em { font-style: normal; font-weight: 800; color: var(--gold); }
+.prefix-input input {
+  flex: 1; min-height: 46px; border: 0 !important; background: transparent !important;
+  padding: 0 !important; color: inherit; width: 100%;
+}
+.insurance-actions {
+  display: grid; gap: 8px; margin: 0 0 16px;
+}
+.insurance-actions .btn { width: 100%; }
+@media (min-width: 520px) {
+  .insurance-actions { grid-template-columns: 1fr 1fr; }
+}
+.menu-section {
+  margin: 8px 0 0; font-size: .75rem; font-weight: 800; letter-spacing: .08em;
+  text-transform: uppercase; color: var(--gold);
+}
